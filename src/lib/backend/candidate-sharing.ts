@@ -3,6 +3,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { DEPARTMENTS, type Department } from "@/lib/domain";
 import {
   getUserById,
+  grantSharedPageAccess,
   requireAuth,
   requireSessionProfile,
   type SessionUser,
@@ -479,6 +480,7 @@ export const shareCandidateWithRecipient = createServerFn({ method: "POST" })
             canEdit: data.canEdit,
           },
         });
+        await grantSharedPageAccess(data.recipientType, data.recipientValue);
 
         return {
           id: String(id),

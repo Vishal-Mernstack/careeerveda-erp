@@ -105,6 +105,21 @@ export async function getUserById(id: string) {
   return users.findOne({ _id: oid });
 }
 
+/** Recipients need this page permission to open rows explicitly shared with them. */
+export async function grantSharedPageAccess(
+  recipientType: "user" | "department",
+  recipientValue: string,
+) {
+  const users = await getCollection<UserDoc>("users");
+  const update = { $set: { "navPermissions.shared": true, updatedAt: new Date() } };
+  if (recipientType === "department") {
+    await users.updateMany({ department: recipientValue, active: { $ne: false } }, update);
+    return;
+  }
+  const oid = await parseObjectId(recipientValue);
+  if (oid) await users.updateOne({ _id: oid, active: { $ne: false } }, update);
+}
+
 async function getDemoUser() {
   const users = await getCollection<UserDoc>("users");
   let user = await users.findOne({ role: "admin", active: { $ne: false } });

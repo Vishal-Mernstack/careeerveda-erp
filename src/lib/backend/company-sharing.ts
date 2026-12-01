@@ -4,6 +4,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { DEPARTMENTS, type Department } from "@/lib/domain";
 import {
   getUserById,
+  grantSharedPageAccess,
   requireAuth,
   requireSessionProfile,
   type SessionUser,
@@ -338,6 +339,8 @@ export const shareCompanyWithRecipient = createServerFn({ method: "POST" })
               candidateSheetName,
             })
           : { candidatesShared: 0, candidateNames: [] };
+
+        await grantSharedPageAccess(data.recipientType, data.recipientValue);
 
         return {
           id: String(id),
