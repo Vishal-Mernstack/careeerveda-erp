@@ -52,3 +52,14 @@ describe("missing field handling",()=>{
     expect(mockRowSnapshot(["A","0"])).not.toBe(mockRowSnapshot(["A",""]));
   });
 });
+
+it("retains all 270 Sheet9 outreach rows including sparse records",()=>{
+ const header=["S.No","Name","Phn no","Email id","Course","Month","Calling date","Message","Calling status","calling remark","Booked Date","Time slot","Interview status","pending/cancellation reason","Feedback","Cv received"];
+ const rows=Array.from({length:270},(_,i)=>[String(i+1),i<9?"":"Synthetic candidate "+i+"&#x20;",String(9000000000+i),"","Product Management",i<92?"June":i<201?"July":"August","","",i<16?"booked":"", "",i<16?"03/12/2026":"",i<16?"03:30:00":""]);
+ const result=parseMockSheet("Sheet9",[header,...rows]);
+ expect(result.records).toHaveLength(270);
+ expect(result.records.filter(r=>!r.name)).toHaveLength(9);
+ expect(result.records.filter(r=>!r.email)).toHaveLength(270);
+ expect(result.records.filter(r=>r.interviewState==="Booked (completion unknown)")).toHaveLength(16);
+ expect(result.records[9]?.name).toBe("Synthetic candidate 9");
+});
