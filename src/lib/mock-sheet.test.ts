@@ -14,3 +14,19 @@ describe("mock interview ingestion",()=>{
     expect(uniqueMockRecords(records)).toHaveLength(4);
   });
 });
+
+describe("customer and calling sheet schemas",()=>{
+  it("reads HR outreach records, including students without interview activity",()=>{
+    const rows=[["Customer Name","Customer Email","Customer Phone","Course","Month","Calling Status","WhatsApp Status","HR Mock Interview Status","Feedback","Calling Date","Mock Interview Date"],["Student A","a@example.invalid","9000000001","Business analytics","Feburary","booked","BOOKED","1st Hr mock not done","Review","05-Nov-2026","06-Nov-2026"],["Student B","","9000000002","Data Analytics","June","","","","","",""]];
+    const result=parseMockSheet("Sheet7",rows);
+    expect(result.records).toHaveLength(2);
+    expect(result.records[0]).toMatchObject({course:"Business Analytics",month:"February",interviewState:"Not completed",attempt:"1",callingDate:"2026-11-05",date:"2026-11-06",whatsappStatus:"booked"});
+    expect(result.records[1]).toMatchObject({interviewState:"Not recorded",issues:["Missing email"]});
+  });
+  it("reads booking rows with missing names and emails and keeps time slots unchanged",()=>{
+    const rows=[["S.No","Name","Phn no","Email id","Course","Month","Calling date","Message","Calling status","calling remark","Booked Date","Time slot","Interview status","pending/cancellation reason","Feedback","Cv received"],["1","","9000000003","","Data Analytics","June","01/12/2026","01/12/2026","booked","Call again","03/12/2026","03:30:00","","","",""],["2","Student C","9000000004","","Product Management","July","","","","","","","","","",""]];
+    const result=parseMockSheet("Sheet8",rows);
+    expect(result.records).toHaveLength(2);
+    expect(result.records[0]).toMatchObject({phone:"9000000003",date:"2026-12-03",timeSlot:"03:30:00",interviewState:"Booked (completion unknown)",callingRemark:"Call again",issues:["Missing name","Missing email"]});
+  });
+});
