@@ -46,3 +46,6 @@ atlas-credentials*.env
 
 .vercel
 .env
+
+.vercel
+.env*

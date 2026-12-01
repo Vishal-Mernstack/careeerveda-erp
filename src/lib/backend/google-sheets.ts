@@ -60,6 +60,10 @@ function a1SheetRange(name: string, cells: string): string {
   return `'${escaped}'!${cells}`;
 }
 
+export function normalizeServiceAccountPrivateKey(value: string): string {
+  return value.replace(/\\n/g, "\n");
+}
+
 function parseServiceAccount(
   json: string,
   source: "service-account-json" | "service-account-base64" | "service-account-file",
@@ -67,7 +71,7 @@ function parseServiceAccount(
   try {
     const parsed = JSON.parse(json) as { client_email?: string; private_key?: string };
     const clientEmail = parsed.client_email;
-    const privateKey = parsed.private_key;
+    const privateKey = parsed.private_key && normalizeServiceAccountPrivateKey(parsed.private_key);
     if (!clientEmail || !privateKey) {
       throw new Error("credentials must include client_email and private_key");
     }
@@ -172,6 +176,11 @@ function friendlyError(error: unknown): Error {
   if (/default credentials|could not load|no credentials/i.test(message)) {
     return new Error(
       "Google credentials are missing. Configure a service account or ADC on the server.",
+    );
+  }
+  if (/decoder routines|unsupported.*key|private key/i.test(message)) {
+    return new Error(
+      "Google service-account private key is invalid. Paste the original JSON or use GOOGLE_SERVICE_ACCOUNT_BASE64.",
     );
   }
   return new Error(message);
@@ -1155,6 +1164,52 @@ export type CustomerOverview = {
   generatedAt: string;
 };
 
+export function customerRecordsFromTable(
+  sheetName: string,
+  table: { headers: string[]; rows: SheetRow[] },
+): CustomerRecord[] {
+  const firstHeader = (labels: string[]): number => {
+    for (const label of labels) {
+      const index = findHeaderIndex(table.headers, label);
+      if (index >= 0) return index;
+    }
+    return -1;
+  };
+
+  const found = {
+    name: firstHeader(["Customer Name", "Student Name", "Full Name", "Name"]),
+    email: firstHeader(["Customer Email", "Student Email", "Email Address", "Email"]),
+    phone: firstHeader([
+      "Customer Phone",
+      "Student Phone",
+      "Phone Number",
+      "Mobile Number",
+      "Phone",
+      "Mobile",
+    ]),
+    course: firstHeader(["Course", "Course Name", "Program", "Program Name"]),
+    month: firstHeader(["Month", "Batch Month", "Intake Month", "Joining Month"]),
+  };
+  // Intake tabs without labels use their first row as data in this fixed order.
+  const hasHeader = Object.values(found).some((index) => index >= 0);
+  const idx = hasHeader ? found : { name: 0, email: 1, phone: 2, course: 3, month: 4 };
+  const rows = hasHeader
+    ? table.rows
+    : [{ rowNumber: 1, values: table.headers }, ...table.rows];
+
+  return rows
+    .map((row) => ({
+      sheetName,
+      rowNumber: row.rowNumber,
+      name: cell(row, idx.name),
+      email: cell(row, idx.email),
+      phone: cell(row, idx.phone),
+      course: cell(row, idx.course),
+      month: cell(row, idx.month),
+    }))
+    .filter((customer) => Boolean(customer.name || customer.email || customer.phone));
+}
+
 export async function getCustomerRecords(): Promise<CustomerOverview> {
   return withFriendlyError(async () => {
     const discovery = await discoverPipelineSheets();
@@ -1164,43 +1219,12 @@ export async function getCustomerRecords(): Promise<CustomerOverview> {
     );
     const tables = await Promise.all(sheetNames.map((name) => safeReadRows(name, null)));
 
-    const firstHeader = (headers: string[], labels: string[]): number => {
-      for (const label of labels) {
-        const index = findHeaderIndex(headers, label);
-        if (index >= 0) return index;
-      }
-      return -1;
-    };
-
-    const students = sheetNames.flatMap((sheetName, tabIndex) => {
-      const table = tables[tabIndex] ?? { headers: [] as string[], rows: [] as SheetRow[] };
-      const found = {
-        name: firstHeader(table.headers, ["Customer Name", "Name"]),
-        email: firstHeader(table.headers, ["Customer Email", "Email"]),
-        phone: firstHeader(table.headers, ["Customer Phone", "Phone"]),
-        course: firstHeader(table.headers, ["Course"]),
-        month: firstHeader(table.headers, ["Month"]),
-      };
-      // Some intake tabs have no header row. In that case the first sheet row is
-      // data in the order: name, email, phone, course, month.
-      const hasHeader = Object.values(found).some((index) => index >= 0);
-      const idx = hasHeader ? found : { name: 0, email: 1, phone: 2, course: 3, month: 4 };
-      const rows = hasHeader
-        ? table.rows
-        : [{ rowNumber: 1, values: table.headers }, ...table.rows];
-
-      return rows
-        .map((row) => ({
-          sheetName,
-          rowNumber: row.rowNumber,
-          name: cell(row, idx.name),
-          email: cell(row, idx.email),
-          phone: cell(row, idx.phone),
-          course: cell(row, idx.course),
-          month: cell(row, idx.month),
-        }))
-        .filter((customer) => Boolean(customer.name || customer.email || customer.phone));
-    });
+    const students = sheetNames.flatMap((sheetName, tabIndex) =>
+      customerRecordsFromTable(
+        sheetName,
+        tables[tabIndex] ?? { headers: [] as string[], rows: [] as SheetRow[] },
+      ),
+    );
 
     return {
       spreadsheetId: discovery.spreadsheetId,

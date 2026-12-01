@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { isCandidateIntakeTab, isCandidatePipelineHeaders } from "@/lib/backend/google-sheets";
+import {
+  customerRecordsFromTable,
+  isCandidateIntakeTab,
+  isCandidatePipelineHeaders,
+  normalizeServiceAccountPrivateKey,
+} from "@/lib/backend/google-sheets";
 
 describe("candidate sheet detection", () => {
   it("recognizes a standard candidate pipeline", () => {
@@ -16,5 +21,44 @@ describe("candidate sheet detection", () => {
     expect(isCandidateIntakeTab("Sheet7", ["Assignment ID", "Candidate Name"])).toBe(false);
     expect(isCandidateIntakeTab("Sheet8", ["Share ID", "Candidate Name"])).toBe(false);
     expect(isCandidateIntakeTab("candidates_details", ["Customer Name", "Customer Email"])).toBe(true);
+  });
+
+  it("normalizes a private key copied with literal newline escapes", () => {
+    expect(normalizeServiceAccountPrivateKey("line-one\\nline-two")).toBe("line-one\nline-two");
+  });
+});
+
+describe("customer sheet mapping", () => {
+  it("reads the common student header variants without losing contact details", () => {
+    expect(
+      customerRecordsFromTable("Sheet7", {
+        headers: ["Student Name", "Email Address", "Mobile Number", "Program Name", "Batch Month"],
+        rows: [
+          {
+            rowNumber: 2,
+            values: ["Aarav Sharma", "aarav@example.com", "9876543210", "ERP", "December"],
+          },
+        ],
+      }),
+    ).toEqual([
+      {
+        sheetName: "Sheet7",
+        rowNumber: 2,
+        name: "Aarav Sharma",
+        email: "aarav@example.com",
+        phone: "9876543210",
+        course: "ERP",
+        month: "December",
+      },
+    ]);
+  });
+
+  it("keeps the first row when an intake tab has no headers", () => {
+    expect(
+      customerRecordsFromTable("Sheet8", {
+        headers: ["Aarav Sharma", "aarav@example.com", "9876543210", "ERP", "December"],
+        rows: [],
+      }),
+    ).toMatchObject([{ rowNumber: 1, name: "Aarav Sharma", course: "ERP" }]);
   });
 });
