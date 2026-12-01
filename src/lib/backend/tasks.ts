@@ -3,8 +3,8 @@ import type { ObjectId } from "mongodb";
 import { z } from "zod";
 import { TASK_PRIORITIES, TASK_STATUSES } from "@/lib/domain";
 import { logActivity } from "./activity";
-import { requireAuth, requireSessionProfile } from "./auth";
-import { assertAdmin } from "./guards";
+import { requireAuth, requireSessionProfile, type UserDoc } from "./auth";
+import { canAssignTasks } from "@/lib/crm-policy";
 import { getCollection, newObjectId, parseObjectId } from "./mongo";
 import { AppError, requireSameOrigin, withSecurity } from "./security";
 
@@ -59,7 +59,7 @@ export const listMyTasks = createServerFn({ method: "GET" })
     withSecurity(async ({ context }: { context: AuthContext }) => {
       const profile = await requireSessionProfile(context);
       const tasks = await getCollection<TaskDoc>("tasks");
-      const filter = profile.role === "admin" ? {} : { assigneeId: profile.id };
+      const filter = profile.role === "admin" ? {} : { $or: [{ assigneeId: profile.id }, { assignedBy: profile.id }] };
       const data = await tasks.find(filter).sort({ createdAt: -1 }).toArray();
       return data.map(mapTask);
     }),
@@ -78,7 +78,7 @@ export const createTask = createServerFn({ method: "POST" })
         data: z.infer<typeof createTaskSchema>;
       }) => {
         const profile = await requireSessionProfile(context);
-        assertAdmin(profile);
+        if (!canAssignTasks(profile)) throw new AppError("Forbidden", 403);
         // The assignee must be an existing, active user (prevents assigning to
         // arbitrary ids and leaking whether an id exists through behaviour).
         const assignee = await parseObjectId(data.assigneeId);
@@ -156,12 +156,12 @@ export const updateTask = createServerFn({ method: "POST" })
         const existing = await tasks.findOne({ _id: taskId });
         if (!existing) throw new AppError("Task not found", 404);
         const isAdmin = profile.role === "admin";
-        if (!isAdmin && existing.assigneeId !== profile.id) {
+        if (!isAdmin && existing.assigneeId !== profile.id && existing.assignedBy !== profile.id) {
           throw new AppError("Forbidden", 403);
         }
 
         const patch: Partial<TaskDoc> = { updatedAt: new Date() };
-        if (isAdmin) {
+        if (isAdmin || existing.assignedBy === profile.id) {
           if (data.title !== undefined) patch.title = data.title;
           if (data.description !== undefined) patch.description = data.description;
           if (data.priority !== undefined) patch.priority = data.priority;
@@ -169,6 +169,8 @@ export const updateTask = createServerFn({ method: "POST" })
           if (data.assigneeId !== undefined) {
             const assignee = await parseObjectId(data.assigneeId);
             if (!assignee) throw new AppError("Choose a valid team member");
+            const users = await getCollection<UserDoc>("users");
+            if (!(await users.findOne({ _id: assignee, active: { $ne: false } }))) throw new AppError("That team member is not available");
             patch.assigneeId = data.assigneeId;
           }
           if (data.status !== undefined) patch.status = data.status;
@@ -190,3 +192,13 @@ export const updateTask = createServerFn({ method: "POST" })
       },
     ),
   );
+
+export const listTaskRecipients = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .handler(withSecurity(async ({ context }: { context: AuthContext }) => {
+    const profile = await requireSessionProfile(context);
+    if (!canAssignTasks(profile)) throw new AppError("Forbidden", 403);
+    const users = await getCollection<UserDoc>("users");
+    const rows = await users.find({ active: { $ne: false } }).sort({ fullName: 1 }).toArray();
+    return rows.map(u => ({ id: String(u._id), fullName: u.fullName, department: u.department }));
+  }));
