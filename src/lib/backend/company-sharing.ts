@@ -151,7 +151,7 @@ export function buildCompanySharingView(
       ),
     };
   });
-  return { companies: enriched, isAdmin };
+  return { companies: isAdmin ? enriched : enriched.filter(company => company.isSharedWithViewer).map(company => ({...company, shares: company.shares.filter(share => matchesUser(share, profile)), sharedWith: company.shares.filter(share => matchesUser(share, profile)).map(share => share.recipientLabel)})), isAdmin };
 }
 
 async function assertCompanyAccess(
