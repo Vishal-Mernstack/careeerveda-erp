@@ -13,8 +13,7 @@ import {
 import { getCollection, newObjectId, parseObjectId } from "./mongo";
 import {
   AppError,
-  assertLoginRateLimit,
-  clearLoginRateLimit,
+  assertProductionSafeConfig,
   isProduction,
   withSecurity,
 } from "./security";
@@ -48,7 +47,7 @@ export type UserDoc = {
 
 function secret() {
   const v = process.env["AUTH_SECRET"];
-  if (!v || v.length < 16) throw new Error("Missing or weak AUTH_SECRET");
+  if (!v || v.length < (isProduction()?32:16)) throw new Error("Missing or weak AUTH_SECRET");
   return new TextEncoder().encode(v);
 }
 
@@ -75,7 +74,12 @@ function toSessionUser(doc: UserDoc): SessionUser {
 }
 
 async function sign(userId: string) {
-  return new SignJWT({ sub: userId })
+  const sid = crypto.randomUUID();
+  const sessions = await getCollection<{sid:string;userId:string;expiresAt:Date}>("auth_sessions");
+  await sessions.createIndex({expiresAt:1},{expireAfterSeconds:0});
+  await sessions.createIndex({sid:1},{unique:true});
+  await sessions.insertOne({sid,userId,expiresAt:new Date(Date.now()+SESSION_MAX_AGE_SECONDS*1000)});
+  return new SignJWT({ sub: userId }).setJti(sid)
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setIssuer("simple-system")
@@ -84,7 +88,7 @@ async function sign(userId: string) {
     .sign(secret());
 }
 
-async function userIdFromCookie() {
+async function userIdFromCookie(revoke = false) {
   const token = getCookie(COOKIE_NAME);
   if (!token) return null;
   try {
@@ -93,7 +97,11 @@ async function userIdFromCookie() {
       audience: "simple-system",
       algorithms: ["HS256"],
     });
-    return typeof payload.sub === "string" ? payload.sub : null;
+    if(typeof payload.sub !== "string" || typeof payload.jti !== "string") return null;
+    const sessions = await getCollection<{sid:string;userId:string;expiresAt:Date}>("auth_sessions");
+    const filter={sid:payload.jti,userId:payload.sub,expiresAt:{$gt:new Date()}};
+    if(revoke){await sessions.deleteOne(filter);return null;}
+    return (await sessions.findOne(filter)) ? payload.sub : null;
   } catch {
     return null;
   }
@@ -175,6 +183,7 @@ function migrateLegacyDepartments() {
 }
 
 async function currentUser() {
+  assertProductionSafeConfig();
   await migrateLegacyDepartments();
   if (demoModeEnabled()) return getDemoUser();
   const userId = await userIdFromCookie();
@@ -216,7 +225,7 @@ export const loginFn = createServerFn({ method: "POST" })
   .handler(
     withSecurity(
       async ({ data, request }: { data: z.infer<typeof loginSchema>; request: Request }) => {
-        assertLoginRateLimit(request);
+        await distributedLoginLimit(request,data.email);
         if (!isProduction()) await seedDefaultUsers();
         const users = await getCollection<UserDoc>("users");
         const email = data.email.trim().toLowerCase();
@@ -228,7 +237,7 @@ export const loginFn = createServerFn({ method: "POST" })
         if (!user || user.active === false || !ok) {
           throw new AppError("Invalid login credentials", 401);
         }
-        clearLoginRateLimit(request);
+
         const token = await sign(String(user._id));
         setCookie(COOKIE_NAME, token, { ...cookieOptions(), maxAge: SESSION_MAX_AGE_SECONDS });
         return { ok: true, user: toSessionUser(user) };
@@ -245,6 +254,7 @@ const DUMMY_PASSWORD_HASH = bcrypt.hashSync(
 
 export const logoutFn = createServerFn({ method: "POST" }).handler(
   withSecurity(async () => {
+    await userIdFromCookie(true);
     setCookie(COOKIE_NAME, "", { ...cookieOptions(), maxAge: 0 });
     return { ok: true };
   }),
@@ -285,4 +295,17 @@ export async function seedDefaultUsers() {
     await mk("admin@simplesystem.local", "Admin@12345", "admin", "Super Admin", null),
     await mk("member@simplesystem.local", "Member@12345", "member", "Team Member", "Developer"),
   ]);
+}
+
+async function distributedLoginLimit(request:Request,email:string) {
+ const now=Date.now(), windowMs=15*60*1000, bucket=Math.floor(now/windowMs);
+ const ip=(request.headers.get("x-vercel-forwarded-for")??request.headers.get("x-real-ip")??"unknown").slice(0,128);
+ const col=await getCollection<{_id:string;count:number;expiresAt:Date}>("login_rate_limits");
+ await col.createIndex({expiresAt:1},{expireAfterSeconds:0});
+ for(const [key,max] of [["account:"+email.trim().toLowerCase(),10],["ip:"+ip,60]] as const){
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(key));
+  const id=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("")+":"+bucket;
+  const result=await col.findOneAndUpdate({_id:id},{$inc:{count:1},$setOnInsert:{expiresAt:new Date((bucket+1)*windowMs)}},{upsert:true,returnDocument:"after"});
+  if(!result||result.count>max) throw new AppError("Too many login attempts. Try again later",429);
+ }
 }
