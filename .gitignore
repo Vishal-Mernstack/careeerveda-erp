@@ -45,3 +45,4 @@ atlas-credentials*.env
 *service-account*.json
 
 .vercel
+.env
