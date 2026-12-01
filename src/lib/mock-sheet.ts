@@ -70,7 +70,7 @@ export function parseMockSheet(sheetName:string, rows:string[][]) {
   let headerCount=0,skipped=0,headerRow=0;
   for(const [index,row] of rows.entries()){
     if(!row.some(v=>v.trim())) continue;
-    const keys=row.map(headerKey);
+    const keys=row.map(value=>headerKey(value.replace(/&(?:nbsp|#160|#x20|#32);/gi," ")));
     const next:Partial<Record<Field,number>>={};
     for(const field of fieldNames){
       const matches=keys.map((key,i)=>fields[field].some(alias=>headerKey(alias)===key)?i:-1).filter(i=>i>=0);
@@ -80,14 +80,14 @@ export function parseMockSheet(sheetName:string, rows:string[][]) {
     const outreach=next.course!==undefined&&next.month!==undefined&&next.callingStatus!==undefined&&(next.status!==undefined||next.date!==undefined);
     const mockTab=/mock/i.test(sheetName);
     const identity=next.name!==undefined||next.email!==undefined||next.phone!==undefined;
-    const interviewEvidence = keys.some(key=>/^(?:hr)?(?:mock|interview)(?:interview)?(?:status|date|feedback|score|interviewer|completionstatus|bookeddate)?$/.test(key)) || (next.date!==undefined && next.status!==undefined && (next.feedback!==undefined || next.timeSlot!==undefined || next.interviewer!==undefined));
+    const interviewEvidence = keys.some(key=>/^(?:hr)?mock(?:interview)?(?:status|date|feedback|score|interviewer|completionstatus|bookeddate)?$/.test(key)) || (next.date!==undefined && next.status!==undefined && (next.feedback!==undefined || next.timeSlot!==undefined || next.interviewer!==undefined));
     if(identity&&(outreach||interviewEvidence||((explicitMock||mockTab)&&[next.date,next.interviewer,next.score,next.feedback,next.status].filter(v=>v!==undefined).length>=2))){
       mapping=next;headerRow=index+1;headerCount++;continue;
     }
     if(!mapping){skipped++;continue;}
     // Stop at an unrelated table header rather than interpreting it as a candidate.
     if(identity&&Object.keys(next).length>=3){mapping=undefined;skipped++;continue;}
-    const value=(field:Field)=>{ const v=row[mapping?.[field]??-1]?.trim()??""; return isMissingMockValue(v)?"":v; };
+    const value=(field:Field)=>{ const v=(row[mapping?.[field]??-1]??"").replace(/&(?:nbsp|#160|#x20|#32);/gi," ").trim(); return isMissingMockValue(v)?"":v; };
     const record=Object.fromEntries(fieldNames.map(field=>[field,value(field)])) as Record<Field,string>;
     if(!(record.name||record.email||record.phone)){skipped++;continue;}
     const rawStatus=record.status;
@@ -140,6 +140,6 @@ export function summarizeMockRecords(records:MockRecord[]) {
 }
 
 export function resolveMockColumn(headers:string[], field:MockField) {
-  const matches=headers.map((value,index)=>fields[field].some(alias=>headerKey(alias)===headerKey(value))?index:-1).filter(index=>index>=0);
+  const matches=headers.map((value,index)=>fields[field].some(alias=>headerKey(alias)===headerKey(value.replace(/&(?:nbsp|#160|#x20|#32);/gi," ")))?index:-1).filter(index=>index>=0);
   return matches.length===1?matches[0]!:-1;
 }
