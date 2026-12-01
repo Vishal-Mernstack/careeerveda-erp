@@ -340,7 +340,7 @@ export async function appendSheetRow(values: string[], sheetOverride?: string | 
     const response = await sheets.spreadsheets.values.append({
       spreadsheetId,
       range: a1SheetRange(name, "A:Z"),
-      valueInputOption: "USER_ENTERED",
+      valueInputOption: "RAW",
       insertDataOption: "INSERT_ROWS",
       requestBody: { values: [values] },
     });
@@ -363,7 +363,7 @@ export async function updateSheetRow(
     const response = await sheets.spreadsheets.values.update({
       spreadsheetId,
       range: a1SheetRange(name, `A${rowNumber}:Z${rowNumber}`),
-      valueInputOption: "USER_ENTERED",
+      valueInputOption: "RAW",
       requestBody: { values: [values] },
     });
     invalidatePipelineDiscoveryCache();
@@ -1287,7 +1287,7 @@ export async function syncPipelineCounts(
       await sheets.spreadsheets.values.update({
         spreadsheetId,
         range,
-        valueInputOption: "USER_ENTERED",
+        valueInputOption: "RAW",
         requestBody: { values: values.map((value) => [value]) },
       });
       return range;
@@ -1385,7 +1385,7 @@ export async function createPipelineSheet(name: string, template: SheetTemplate)
       await sheets.spreadsheets.values.update({
         spreadsheetId,
         range: a1SheetRange(name, `A1:${columnLetter(headers.length - 1)}1`),
-        valueInputOption: "USER_ENTERED",
+        valueInputOption: "RAW",
         requestBody: { values: [headers] },
       });
       if (sheetId !== null) {
@@ -1550,7 +1550,7 @@ export async function updateCandidateSharedWith(
       await sheets.spreadsheets.values.update({
         spreadsheetId,
         range: a1SheetRange(sheetName, `${columnLetter(columnIndex)}1`),
-        valueInputOption: "USER_ENTERED",
+        valueInputOption: "RAW",
         requestBody: { values: [[CANDIDATE_SHARED_WITH_HEADER]] },
       });
     }
@@ -1559,7 +1559,7 @@ export async function updateCandidateSharedWith(
     const response = await sheets.spreadsheets.values.update({
       spreadsheetId,
       range,
-      valueInputOption: "USER_ENTERED",
+      valueInputOption: "RAW",
       requestBody: { values: [[labels.join(", ")]] },
     });
     return { sheetName, range, updatedRange: response.data.updatedRange ?? null };
@@ -1592,7 +1592,7 @@ async function ensureCandidateShareLogTab() {
     await sheets.spreadsheets.values.update({
       spreadsheetId,
       range: a1SheetRange(sheetName, `A1:${columnLetter(CANDIDATE_SHARE_LOG_HEADERS.length - 1)}1`),
-      valueInputOption: "USER_ENTERED",
+      valueInputOption: "RAW",
       requestBody: { values: [[...CANDIDATE_SHARE_LOG_HEADERS]] },
     });
   }
@@ -1620,7 +1620,7 @@ export async function appendCandidateShareLog(entry: CandidateShareLogEntry) {
         const response = await sheets.spreadsheets.values.append({
           spreadsheetId,
           range: a1SheetRange(sheetName, "A:H"),
-          valueInputOption: "USER_ENTERED",
+          valueInputOption: "RAW",
           requestBody: { values: [row] },
         });
         return { sheetName, updatedRange: response.data.updates?.updatedRange ?? null };
@@ -1746,7 +1746,7 @@ export async function updateCompanySharedWith(
       await sheets.spreadsheets.values.update({
         spreadsheetId,
         range: a1SheetRange(sheetName, `${columnLetter(columnIndex)}1`),
-        valueInputOption: "USER_ENTERED",
+        valueInputOption: "RAW",
         requestBody: { values: [[COMPANY_SHARED_WITH_HEADER]] },
       });
     }
@@ -1755,7 +1755,7 @@ export async function updateCompanySharedWith(
     const response = await sheets.spreadsheets.values.update({
       spreadsheetId,
       range,
-      valueInputOption: "USER_ENTERED",
+      valueInputOption: "RAW",
       requestBody: { values: [[labels.join(", ")]] },
     });
     invalidatePipelineDiscoveryCache();
@@ -1820,7 +1820,7 @@ async function ensureCompanyShareLogTab() {
     await sheets.spreadsheets.values.update({
       spreadsheetId,
       range: a1SheetRange(sheetName, `A1:${columnLetter(COMPANY_SHARE_LOG_HEADERS.length - 1)}1`),
-      valueInputOption: "USER_ENTERED",
+      valueInputOption: "RAW",
       requestBody: { values: [[...COMPANY_SHARE_LOG_HEADERS]] },
     });
   }
@@ -1849,7 +1849,7 @@ export async function appendCompanyShareLog(entry: CompanyShareLogEntry) {
         const response = await sheets.spreadsheets.values.append({
           spreadsheetId,
           range: a1SheetRange(sheetName, "A:I"),
-          valueInputOption: "USER_ENTERED",
+          valueInputOption: "RAW",
           requestBody: { values: [row] },
         });
         return { sheetName, updatedRange: response.data.updates?.updatedRange ?? null };
