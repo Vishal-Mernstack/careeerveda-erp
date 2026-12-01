@@ -1,0 +1,47 @@
+import type { Collection, Db, MongoClient, ObjectId } from "mongodb";
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __mongoClientPromise: Promise<MongoClient> | undefined;
+}
+
+function uri() {
+  const value = process.env["MONGODB_URI"];
+  if (!value) throw new Error("Missing MONGODB_URI");
+  return value;
+}
+
+// The MongoDB driver is Node-only. Server functions are also imported on the
+// client as stubs, so load the driver dynamically to keep it out of the browser
+// bundle (a static import makes the page crash during hydration).
+export async function getMongoClient() {
+  if (!globalThis.__mongoClientPromise) {
+    const { MongoClient: Client } = await import("mongodb");
+    const client = new Client(uri());
+    globalThis.__mongoClientPromise = client.connect();
+  }
+  return globalThis.__mongoClientPromise;
+}
+
+export async function getDb(): Promise<Db> {
+  const client = await getMongoClient();
+  const dbName = process.env["MONGODB_DB"] || "simple_system";
+  return client.db(dbName);
+}
+
+export async function getCollection<T extends Record<string, any>>(
+  name: string,
+): Promise<Collection<T>> {
+  const db = await getDb();
+  return db.collection<T>(name);
+}
+
+export async function newObjectId(): Promise<ObjectId> {
+  const { ObjectId: Id } = await import("mongodb");
+  return new Id();
+}
+
+export async function parseObjectId(id: string): Promise<ObjectId | null> {
+  const { ObjectId: Id } = await import("mongodb");
+  return Id.isValid(id) ? new Id(id) : null;
+}

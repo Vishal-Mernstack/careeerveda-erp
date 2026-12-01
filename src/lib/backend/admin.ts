@@ -1,0 +1,237 @@
+import { createServerFn } from "@tanstack/react-start";
+import bcrypt from "bcryptjs";
+import { z } from "zod";
+import { memberPassword } from "@/lib/member-password";
+import { APP_ROLES, DEPARTMENTS, normalizeNavPermissions, todayIsoDate } from "@/lib/domain";
+import { requireAuth, requireSessionProfile, type UserDoc } from "./auth";
+import { assertAdmin } from "./guards";
+import { getCollection, newObjectId, parseObjectId } from "./mongo";
+import { AppError, requireSameOrigin, withSecurity } from "./security";
+
+function serializeUser(user: UserDoc) {
+  return {
+    id: String(user._id),
+    fullName: user.fullName,
+    email: user.email,
+    department: user.department ?? null,
+    role: user.role,
+    active: user.active !== false,
+    navPermissions: normalizeNavPermissions(user.navPermissions),
+    createdAt: (user.createdAt instanceof Date ? user.createdAt : new Date()).toISOString(),
+  };
+}
+
+type DashboardTask = {
+  assigneeId?: string | null;
+  status?: string;
+  deadline?: string;
+  createdAt?: Date;
+  updatedAt?: Date;
+};
+
+type DashboardEod = {
+  userId: string;
+  reportDate: string;
+  updatedAt?: Date;
+};
+
+const navPermissionsSchema = z.object({
+  shared: z.boolean(),
+  candidates: z.boolean(),
+  sheets: z.boolean(),
+});
+
+const memberFields = {
+  fullName: z.string().trim().min(2).max(100),
+  email: z.string().trim().email().max(200),
+  department: z.enum(DEPARTMENTS).nullable(),
+  role: z.enum(APP_ROLES),
+  navPermissions: navPermissionsSchema.optional(),
+};
+
+type AuthContext = { user?: { id: string }; userId?: string };
+
+export const getAdminDashboard = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .handler(
+    withSecurity(async ({ context }: { context: AuthContext }) => {
+      const profile = await requireSessionProfile(context);
+      assertAdmin(profile);
+      const users = await getCollection<UserDoc>("users");
+      const tasks = await getCollection<DashboardTask>("tasks");
+      const eods = await getCollection<DashboardEod>("eod_reports");
+      const [allUsers, allTasks, allEods] = await Promise.all([
+        users.find({}).toArray(),
+        tasks.find({}).toArray(),
+        eods.find({}).toArray(),
+      ]);
+      const today = todayIsoDate();
+      const todayTasks = allTasks.filter(
+        (t) => String(t.createdAt?.toISOString?.().slice(0, 10)) === today || t.deadline === today,
+      );
+      const todayEods = allEods.filter((e) => e.reportDate === today);
+      const eodUserIds = new Set(todayEods.map((e) => String(e.userId)));
+      const team = allUsers.map((u) => {
+        const id = String(u._id);
+        const memberTasks = allTasks.filter((t) => String(t.assigneeId) === id);
+        const lastEod = allEods
+          .filter((e) => String(e.userId) === id)
+          .slice()
+          .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
+        const lastActivity = [
+          memberTasks.at(-1)?.updatedAt,
+          lastEod?.updatedAt,
+          u.updatedAt,
+          u.createdAt,
+        ]
+          .filter((value): value is Date => Boolean(value))
+          .sort()
+          .at(-1);
+        return {
+          id,
+          fullName: u.fullName,
+          department: u.department ?? null,
+          role: u.role,
+          taskCount: memberTasks.length,
+          completedCount: memberTasks.filter((t) => t.status === "completed").length,
+          pendingCount: memberTasks.filter((t) => t.status !== "completed").length,
+          eodStatus: eodUserIds.has(id) ? "submitted" : "pending",
+          lastActivity: (lastActivity ?? new Date(0)).toISOString(),
+        };
+      });
+      return {
+        stats: {
+          totalEmployees: allUsers.length,
+          tasksAssignedToday: todayTasks.length,
+          completedTasks: allTasks.filter((t) => t.status === "completed").length,
+          pendingTasks: allTasks.filter((t) => t.status === "assigned").length,
+          inProgressTasks: allTasks.filter((t) => t.status === "in_progress").length,
+          eodSubmitted: todayEods.length,
+          eodNotSubmitted: Math.max(allUsers.length - todayEods.length, 0),
+        },
+        team,
+      };
+    }),
+  );
+
+export const listTeamProfiles = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .handler(
+    withSecurity(async ({ context }: { context: AuthContext }) => {
+      const profile = await requireSessionProfile(context);
+      assertAdmin(profile);
+      const users = await getCollection<UserDoc>("users");
+      const data = await users.find({}).sort({ fullName: 1 }).toArray();
+      return data.map(serializeUser);
+    }),
+  );
+
+export const createTeamMember = createServerFn({ method: "POST" })
+  .middleware([requireAuth, requireSameOrigin])
+  .validator(z.object({ ...memberFields, password: memberPassword }))
+  .handler(
+    withSecurity(
+      async ({
+        data,
+        context,
+      }: {
+        context: AuthContext;
+        data: z.infer<ReturnType<typeof memberSchema>>;
+      }) => {
+        const profile = await requireSessionProfile(context);
+        assertAdmin(profile);
+        const users = await getCollection<UserDoc>("users");
+        const email = data.email.toLowerCase();
+        if (await users.findOne({ email })) {
+          throw new AppError("A user with this email already exists", 409);
+        }
+
+        const now = new Date();
+        const user: UserDoc = {
+          _id: await newObjectId(),
+          email,
+          passwordHash: await bcrypt.hash(data.password, 12),
+          fullName: data.fullName,
+          department: data.department,
+          role: data.role,
+          active: true,
+          navPermissions: normalizeNavPermissions(data.navPermissions),
+          createdAt: now,
+          updatedAt: now,
+        };
+        await users.insertOne(user);
+        return serializeUser(user);
+      },
+    ),
+  );
+
+const memberSchema = z.object({ ...memberFields, password: memberPassword });
+
+export const updateTeamMember = createServerFn({ method: "POST" })
+  .middleware([requireAuth, requireSameOrigin])
+  .validator(
+    z.object({
+      id: z.string().regex(/^[a-f\d]{24}$/i),
+      ...memberFields,
+      active: z.boolean(),
+      password: memberPassword.optional(),
+    }),
+  )
+  .handler(
+    withSecurity(
+      async ({
+        data,
+        context,
+      }: {
+        context: AuthContext;
+        data: {
+          id: string;
+          active: boolean;
+          password?: string | undefined;
+        } & z.infer<typeof memberSchema>;
+      }) => {
+        const profile = await requireSessionProfile(context);
+        assertAdmin(profile);
+        const users = await getCollection<UserDoc>("users");
+        const targetId = await parseObjectId(data.id);
+        if (!targetId) throw new AppError("Invalid team member id");
+        const target = await users.findOne({ _id: targetId });
+        if (!target) throw new AppError("Team member not found", 404);
+
+        const email = data.email.toLowerCase();
+        if (await users.findOne({ email, _id: { $ne: targetId } })) {
+          throw new AppError("A user with this email already exists", 409);
+        }
+
+        if (String(target._id) === profile.id) {
+          if (!data.active) throw new AppError("You cannot deactivate your own account");
+          if (data.role !== "admin") throw new AppError("You cannot remove your own admin role");
+        }
+        if (target.role === "admin" && (data.role !== "admin" || !data.active)) {
+          const activeAdmins = await users.countDocuments({
+            role: "admin",
+            active: { $ne: false },
+          });
+          if (activeAdmins <= 1) throw new AppError("At least one active admin must remain");
+        }
+
+        const update: Partial<UserDoc> = {
+          fullName: data.fullName,
+          email,
+          department: data.department,
+          role: data.role,
+          active: data.active,
+          updatedAt: new Date(),
+        };
+        if (data.navPermissions) {
+          update.navPermissions = normalizeNavPermissions(data.navPermissions);
+        }
+        if (data.password) update.passwordHash = await bcrypt.hash(data.password, 12);
+
+        await users.updateOne({ _id: targetId }, { $set: update });
+        const updated = await users.findOne({ _id: targetId });
+        if (!updated) throw new AppError("Team member not found after update", 404);
+        return serializeUser(updated);
+      },
+    ),
+  );

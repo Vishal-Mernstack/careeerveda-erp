@@ -1,0 +1,245 @@
+import { createMiddleware, createServerFn } from "@tanstack/react-start";
+import { getCookie, setCookie } from "@tanstack/react-start/server";
+import bcrypt from "bcryptjs";
+import { SignJWT, jwtVerify } from "jose";
+import type { ObjectId } from "mongodb";
+import { z } from "zod";
+import {
+  normalizeNavPermissions,
+  type AppRole,
+  type Department,
+  type NavPermissions,
+} from "@/lib/domain";
+import { getCollection, newObjectId, parseObjectId } from "./mongo";
+import {
+  AppError,
+  assertLoginRateLimit,
+  clearLoginRateLimit,
+  isProduction,
+  withSecurity,
+} from "./security";
+
+const COOKIE_NAME = "session";
+const SESSION_MAX_AGE_SECONDS = 60 * 60 * 8;
+
+export type SessionUser = {
+  id: string;
+  email: string;
+  fullName: string;
+  department: Department | null;
+  role: AppRole;
+  active: boolean;
+  navPermissions: NavPermissions;
+  demo?: boolean;
+};
+
+export type UserDoc = {
+  _id: ObjectId;
+  email: string;
+  passwordHash: string;
+  fullName: string;
+  department: Department | null;
+  role: AppRole;
+  active: boolean;
+  navPermissions?: Partial<NavPermissions>;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+function secret() {
+  const v = process.env["AUTH_SECRET"];
+  if (!v || v.length < 16) throw new Error("Missing or weak AUTH_SECRET");
+  return new TextEncoder().encode(v);
+}
+
+// Demo mode is only for local previews: every request is treated as the first
+// active admin, so the whole app (including server functions) works without a
+// password. Never enable it on a deployed/public instance.
+function demoModeEnabled() {
+  const value = process.env["DEMO_MODE"];
+  return value === "1" || value?.toLowerCase() === "true";
+}
+
+function toSessionUser(doc: UserDoc): SessionUser {
+  return {
+    id: String(doc._id),
+    email: doc.email,
+    fullName: doc.fullName,
+    department: doc.department ?? null,
+    role: doc.role,
+    active: doc.active !== false,
+    navPermissions: normalizeNavPermissions(doc.navPermissions),
+    ...(demoModeEnabled() ? { demo: true } : {}),
+  };
+}
+
+async function sign(userId: string) {
+  return new SignJWT({ sub: userId })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setIssuer("simple-system")
+    .setAudience("simple-system")
+    .setExpirationTime("8h")
+    .sign(secret());
+}
+
+async function userIdFromCookie() {
+  const token = getCookie(COOKIE_NAME);
+  if (!token) return null;
+  try {
+    const { payload } = await jwtVerify(token, secret(), {
+      issuer: "simple-system",
+      audience: "simple-system",
+      algorithms: ["HS256"],
+    });
+    return typeof payload.sub === "string" ? payload.sub : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getUserById(id: string) {
+  const oid = await parseObjectId(id);
+  if (!oid) return null;
+  const users = await getCollection<UserDoc>("users");
+  return users.findOne({ _id: oid });
+}
+
+async function getDemoUser() {
+  const users = await getCollection<UserDoc>("users");
+  let user = await users.findOne({ role: "admin", active: { $ne: false } });
+  if (!user) {
+    await seedDefaultUsers();
+    user = await users.findOne({ role: "admin", active: { $ne: false } });
+  }
+  if (!user) throw new Error("No active admin user available for demo mode");
+  return user;
+}
+
+let legacyDepartmentMigration: Promise<void> | null = null;
+
+function migrateLegacyDepartments() {
+  legacyDepartmentMigration ??= (async () => {
+    const users = await getCollection<{ department?: string | null }>("users");
+    await users.updateMany(
+      { department: "Backend Developer" },
+      { $set: { department: "Backend" } },
+    );
+  })().catch((error) => {
+    legacyDepartmentMigration = null;
+    console.error("Failed to migrate legacy department names", error);
+  });
+  return legacyDepartmentMigration;
+}
+
+async function currentUser() {
+  await migrateLegacyDepartments();
+  if (demoModeEnabled()) return getDemoUser();
+  const userId = await userIdFromCookie();
+  if (!userId) return null;
+  return getUserById(userId);
+}
+
+export const requireAuth = createMiddleware({ type: "function" }).server(async ({ next }) => {
+  const user = await currentUser();
+  if (!user || user.active === false) throw new AppError("Unauthorized", 401);
+  return next({ context: { userId: String(user._id), user: toSessionUser(user) } });
+});
+
+export const getSessionProfile = createServerFn({ method: "GET" }).handler(
+  withSecurity(async () => {
+    const user = await currentUser();
+    if (!user || user.active === false) return null;
+    return toSessionUser(user);
+  }),
+);
+
+const loginSchema = z.object({
+  email: z.string().email().max(200),
+  password: z.string().min(1).max(200),
+});
+
+function cookieOptions() {
+  return {
+    httpOnly: true,
+    sameSite: "strict",
+    secure: isProduction() || (process.env["APP_BASE_URL"] || "").startsWith("https://"),
+    path: "/",
+  } as const;
+}
+
+export const loginFn = createServerFn({ method: "POST" })
+  .validator(loginSchema)
+  .handler(
+    withSecurity(
+      async ({ data, request }: { data: z.infer<typeof loginSchema>; request: Request }) => {
+        assertLoginRateLimit(request);
+        await seedDefaultUsers();
+        const users = await getCollection<UserDoc>("users");
+        const email = data.email.trim().toLowerCase();
+        const user = await users.findOne({ email });
+        // Always run a hash comparison so response time does not reveal whether
+        // the account exists (OWASP A07 user enumeration).
+        const hash = user?.passwordHash ?? DUMMY_PASSWORD_HASH;
+        const ok = await bcrypt.compare(data.password, hash);
+        if (!user || user.active === false || !ok) {
+          throw new AppError("Invalid login credentials", 401);
+        }
+        clearLoginRateLimit(request);
+        const token = await sign(String(user._id));
+        setCookie(COOKIE_NAME, token, { ...cookieOptions(), maxAge: SESSION_MAX_AGE_SECONDS });
+        return { ok: true, user: toSessionUser(user) };
+      },
+    ),
+  );
+
+// A valid bcrypt hash of a random string, used to keep failed logins slow and
+// indistinguishable from a wrong password on an existing account.
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync(
+  "not-a-real-password-" + Math.random().toString(36).slice(2),
+  10,
+);
+
+export const logoutFn = createServerFn({ method: "POST" }).handler(
+  withSecurity(async () => {
+    setCookie(COOKIE_NAME, "", { ...cookieOptions(), maxAge: 0 });
+    return { ok: true };
+  }),
+);
+
+export async function requireSessionProfile(context: { user?: SessionUser; userId?: string }) {
+  if (context.user) return context.user;
+  if (!context.userId) throw new AppError("Unauthorized", 401);
+  const user = await getUserById(context.userId);
+  if (!user || user.active === false) throw new AppError("Unauthorized", 401);
+  return toSessionUser(user);
+}
+
+export async function seedDefaultUsers() {
+  await migrateLegacyDepartments();
+  const users = await getCollection<UserDoc>("users");
+  const count = await users.countDocuments();
+  if (count > 0) return;
+  const now = new Date();
+  const mk = async (
+    email: string,
+    password: string,
+    role: AppRole,
+    fullName: string,
+    department: Department | null,
+  ) => ({
+    _id: await newObjectId(),
+    email,
+    passwordHash: await bcrypt.hash(password, 10),
+    fullName,
+    department,
+    role,
+    active: true,
+    createdAt: now,
+    updatedAt: now,
+  });
+  await users.insertMany([
+    await mk("admin@simplesystem.local", "Admin@12345", "admin", "Super Admin", null),
+    await mk("member@simplesystem.local", "Member@12345", "member", "Team Member", "Developer"),
+  ]);
+}
