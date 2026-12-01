@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { normalizeSheetText, normalizePhone } from "@/lib/sheet-quality";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, CalendarDays, Mail, Phone, RefreshCw, Search, Users } from "lucide-react";
 import { getCustomers } from "@/lib/backend/sheets";
@@ -74,15 +75,15 @@ export function CustomersWorkspace() {
   );
 
   const filtered = useMemo(() => {
-    const query = search.trim().toLowerCase();
+    const query = normalizeSheetText(search);
     return students.filter((item) => {
-      const matchesCourse = course === "all" || item.course === course;
-      const matchesMonth = month === "all" || item.month === month;
+      const matchesCourse = course === "all" || normalizeSheetText(item.course) === normalizeSheetText(course);
+      const matchesMonth = month === "all" || normalizeSheetText(item.month) === normalizeSheetText(month);
       const matchesSheet = sheet === "all" || item.sheetName === sheet;
       const matchesQuery =
-        !query ||
+        !query || (/^[+\d\s()-]+$/.test(query) && normalizePhone(query).length > 0 && normalizePhone(item.phone).includes(normalizePhone(query))) ||
         [item.name, item.email, item.phone, item.course, item.month, item.sheetName].some((value) =>
-          value.toLowerCase().includes(query),
+          normalizeSheetText(value).includes(query),
         );
       return matchesCourse && matchesMonth && matchesSheet && matchesQuery;
     });
