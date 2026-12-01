@@ -1,4 +1,4 @@
-import { HR_INTERVIEW_HEADERS } from "@/lib/hr-interviews";
+import { parseMockSheet, resolveMockColumn, mockRowSnapshot, isMissingMockValue, type MockField } from "@/lib/mock-sheet";
 import { distinctExactRows, isStudentHeader, matchSheetHeader, normalizePhone, normalizeSheetText } from "@/lib/sheet-quality";
 import type { SessionUser } from "./auth";
 
@@ -340,7 +340,7 @@ export async function appendSheetRow(values: string[], sheetOverride?: string | 
     const response = await sheets.spreadsheets.values.append({
       spreadsheetId,
       range: a1SheetRange(name, "A:Z"),
-      valueInputOption: "USER_ENTERED",
+      valueInputOption: "RAW",
       insertDataOption: "INSERT_ROWS",
       requestBody: { values: [values] },
     });
@@ -363,7 +363,7 @@ export async function updateSheetRow(
     const response = await sheets.spreadsheets.values.update({
       spreadsheetId,
       range: a1SheetRange(name, `A${rowNumber}:Z${rowNumber}`),
-      valueInputOption: "USER_ENTERED",
+      valueInputOption: "RAW",
       requestBody: { values: [values] },
     });
     invalidatePipelineDiscoveryCache();
@@ -1287,7 +1287,7 @@ export async function syncPipelineCounts(
       await sheets.spreadsheets.values.update({
         spreadsheetId,
         range,
-        valueInputOption: "USER_ENTERED",
+        valueInputOption: "RAW",
         requestBody: { values: values.map((value) => [value]) },
       });
       return range;
@@ -1385,7 +1385,7 @@ export async function createPipelineSheet(name: string, template: SheetTemplate)
       await sheets.spreadsheets.values.update({
         spreadsheetId,
         range: a1SheetRange(name, `A1:${columnLetter(headers.length - 1)}1`),
-        valueInputOption: "USER_ENTERED",
+        valueInputOption: "RAW",
         requestBody: { values: [headers] },
       });
       if (sheetId !== null) {
@@ -1550,7 +1550,7 @@ export async function updateCandidateSharedWith(
       await sheets.spreadsheets.values.update({
         spreadsheetId,
         range: a1SheetRange(sheetName, `${columnLetter(columnIndex)}1`),
-        valueInputOption: "USER_ENTERED",
+        valueInputOption: "RAW",
         requestBody: { values: [[CANDIDATE_SHARED_WITH_HEADER]] },
       });
     }
@@ -1559,7 +1559,7 @@ export async function updateCandidateSharedWith(
     const response = await sheets.spreadsheets.values.update({
       spreadsheetId,
       range,
-      valueInputOption: "USER_ENTERED",
+      valueInputOption: "RAW",
       requestBody: { values: [[labels.join(", ")]] },
     });
     return { sheetName, range, updatedRange: response.data.updatedRange ?? null };
@@ -1592,7 +1592,7 @@ async function ensureCandidateShareLogTab() {
     await sheets.spreadsheets.values.update({
       spreadsheetId,
       range: a1SheetRange(sheetName, `A1:${columnLetter(CANDIDATE_SHARE_LOG_HEADERS.length - 1)}1`),
-      valueInputOption: "USER_ENTERED",
+      valueInputOption: "RAW",
       requestBody: { values: [[...CANDIDATE_SHARE_LOG_HEADERS]] },
     });
   }
@@ -1620,7 +1620,7 @@ export async function appendCandidateShareLog(entry: CandidateShareLogEntry) {
         const response = await sheets.spreadsheets.values.append({
           spreadsheetId,
           range: a1SheetRange(sheetName, "A:H"),
-          valueInputOption: "USER_ENTERED",
+          valueInputOption: "RAW",
           requestBody: { values: [row] },
         });
         return { sheetName, updatedRange: response.data.updates?.updatedRange ?? null };
@@ -1788,7 +1788,7 @@ export async function updateCompanySharedWith(
       await sheets.spreadsheets.values.update({
         spreadsheetId,
         range: a1SheetRange(sheetName, `${columnLetter(columnIndex)}1`),
-        valueInputOption: "USER_ENTERED",
+        valueInputOption: "RAW",
         requestBody: { values: [[COMPANY_SHARED_WITH_HEADER]] },
       });
     }
@@ -1797,7 +1797,7 @@ export async function updateCompanySharedWith(
     const response = await sheets.spreadsheets.values.update({
       spreadsheetId,
       range,
-      valueInputOption: "USER_ENTERED",
+      valueInputOption: "RAW",
       requestBody: { values: [[labels.join(", ")]] },
     });
     invalidatePipelineDiscoveryCache();
@@ -1862,7 +1862,7 @@ async function ensureCompanyShareLogTab() {
     await sheets.spreadsheets.values.update({
       spreadsheetId,
       range: a1SheetRange(sheetName, `A1:${columnLetter(COMPANY_SHARE_LOG_HEADERS.length - 1)}1`),
-      valueInputOption: "USER_ENTERED",
+      valueInputOption: "RAW",
       requestBody: { values: [[...COMPANY_SHARE_LOG_HEADERS]] },
     });
   }
@@ -1891,7 +1891,7 @@ export async function appendCompanyShareLog(entry: CompanyShareLogEntry) {
         const response = await sheets.spreadsheets.values.append({
           spreadsheetId,
           range: a1SheetRange(sheetName, "A:I"),
-          valueInputOption: "USER_ENTERED",
+          valueInputOption: "RAW",
           requestBody: { values: [row] },
         });
         return { sheetName, updatedRange: response.data.updates?.updatedRange ?? null };
@@ -1924,4 +1924,28 @@ export async function readMockInterviewWorkbook(selectedSheet?: string) {
     }
     return results;
   });
+}
+
+export async function editMockInterviewCell(input:{sheetName:string;rowNumber:number;headerRow:number;sourceVersion:string;field:MockField;value:string}) {
+  const [tab]=await readMockInterviewWorkbook(input.sheetName);
+  if(!tab) throw new Error("Worksheet unavailable");
+  const record=parseMockSheet(tab.sheetName,tab.rows).records.find(r=>r.rowNumber===input.rowNumber);
+  if(!record||record.headerRow!==input.headerRow||record.sourceVersion!==input.sourceVersion) throw new Error("Source row changed. Refresh before editing.");
+  if(!record.editableFields.includes(input.field)) throw new Error("This field has no editable source column");
+  const headers=tab.rows[input.headerRow-1]??[];
+  const column=resolveMockColumn(headers,input.field);
+  if(column<0) throw new Error("Source column is missing or ambiguous");
+  const {sheets,spreadsheetId}=await getSheetsClient(input.sheetName);
+  const end=columnLetter(Math.max(headers.length,tab.rows[input.rowNumber-1]?.length??0)-1);
+  const check=await sheets.spreadsheets.values.batchGet({spreadsheetId,ranges:[a1SheetRange(input.sheetName,"A"+input.headerRow+":"+end+input.headerRow),a1SheetRange(input.sheetName,"A"+input.rowNumber+":"+end+input.rowNumber)],valueRenderOption:"FORMATTED_VALUE"});
+  const currentHeader=(check.data.valueRanges?.[0]?.values?.[0]??[]).map(String);
+  const currentRow=(check.data.valueRanges?.[1]?.values?.[0]??[]).map(String);
+  if(mockRowSnapshot(currentHeader)!==mockRowSnapshot(headers)||mockRowSnapshot(currentRow)!==input.sourceVersion) throw new Error("Source changed during editing. Refresh and retry.");
+  const range=a1SheetRange(input.sheetName,columnLetter(column)+input.rowNumber);
+  const formula=await sheets.spreadsheets.values.get({spreadsheetId,range,valueRenderOption:"FORMULA"});
+  if(String(formula.data.values?.[0]?.[0]??"").startsWith("=")) throw new Error("Formula cells cannot be overwritten here");
+  const value=isMissingMockValue(input.value)?"":input.value.trim();
+  await sheets.spreadsheets.values.update({spreadsheetId,range,valueInputOption:"RAW",requestBody:{values:[[value]]}});
+  invalidatePipelineDiscoveryCache();
+  return {range,field:input.field};
 }

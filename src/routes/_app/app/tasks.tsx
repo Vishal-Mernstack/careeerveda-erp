@@ -51,6 +51,8 @@ function MyTasksPage() {
     queryFn: () => listMyTasks(),
     refetchInterval: 15000,
   });
+  const [creatorFilter,setCreatorFilter]=useState("");
+  const visibleTasks=data.filter(t=>!creatorFilter||t.assigned_by===creatorFilter);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const mutation = useMutation({
     mutationFn: (input: { id: string; status?: TaskStatus; progressNote?: string }) =>
@@ -81,27 +83,28 @@ function MyTasksPage() {
       <Card className="border-slate-200 shadow-none">
         <CardHeader>
           <CardTitle className="text-base">Assigned tasks</CardTitle>
+          <label className="text-sm">Assigned by<select className="block w-full rounded border p-2" value={creatorFilter} onChange={e=>setCreatorFilter(e.target.value)}><option value="">All assigners</option>{[...new Map(data.map(t=>[t.assigned_by,t.assigned_by_name])).entries()].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
         </CardHeader>
         <CardContent>
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>Task</TableHead>
-                <TableHead>Priority</TableHead>
+                <TableHead>Assigned by</TableHead><TableHead>Priority</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Progress note</TableHead>
                 <TableHead></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {data.map((t) => (
+              {visibleTasks.map((t) => (
                 <TableRow key={t.id}>
                   <TableCell>
                     <div className="font-medium text-slate-900">{t.title}</div>
                     <div className="text-xs text-slate-500">{t.assignee_id === profile.id ? "Assigned to me" : "Assigned by me"}</div>
                     <div className="max-w-md text-xs text-slate-500">{t.description}</div>
                   </TableCell>
-                  <TableCell className="capitalize">{t.priority}</TableCell>
+                  <TableCell>{t.assigned_by_name}<div className="text-xs capitalize">{t.assigned_by_role}</div></TableCell><TableCell className="capitalize">{t.priority}</TableCell>
                   <TableCell>
                     <Select
                       value={t.status}
@@ -142,9 +145,9 @@ function MyTasksPage() {
                   </TableCell>
                 </TableRow>
               ))}
-              {data.length === 0 ? (
+              {visibleTasks.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="text-center text-slate-500">
+                  <TableCell colSpan={6} className="text-center text-slate-500">
                     No tasks assigned.
                   </TableCell>
                 </TableRow>

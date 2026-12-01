@@ -49,23 +49,10 @@ function statusFor(error: unknown): number {
   for (const [pattern, status] of STATUS_BY_MESSAGE) {
     if (pattern.test(messageOf(error))) return status;
   }
-  return 400;
+  return 500;
 }
 
-function safeMessage(error: unknown): string {
-  const message = messageOf(error);
-  if (!message) return "Request could not be completed";
-  for (const [pattern] of STATUS_BY_MESSAGE) {
-    if (pattern.test(message)) return message;
-  }
-  // Validation messages from zod are user-facing and short; anything else is
-  // treated as internal and hidden.
-  if (
-    message.length <= 200 &&
-    !/stack|at \w+ \(|mongodb|googleapis|econn|ENOTFOUND/i.test(message)
-  ) {
-    return message;
-  }
+function safeMessage(_error: unknown): string {
   return "Request could not be completed";
 }
 
@@ -77,6 +64,7 @@ function messageOf(error: unknown): string {
 
 /** True when the deployment is running in production. */
 export function isProduction(): boolean {
+  if (process.env["VERCEL"] === "1") return true;
   const env = process.env["NODE_ENV"]?.toLowerCase();
   if (env === "production") return true;
   if (env === "test" || env === "development") return false;
@@ -195,8 +183,7 @@ export function assertSameOrigin(request: Request) {
       /* ignore malformed base URL */
     }
   }
-  const host = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
-  if (host) allowed.add(`${new URL(request.url).protocol}//${host}`);
+
   if (!allowed.has(origin)) {
     throw new AppError("Cross-origin request rejected", 403);
   }
@@ -217,6 +204,7 @@ export function applySecurityHeaders(response: Response): Response {
   const set = (name: string, value: string) => {
     if (!headers.has(name)) headers.set(name, value);
   };
+  set("Cache-Control", "private, no-store");
   set("X-Content-Type-Options", "nosniff");
   set("X-Frame-Options", "DENY");
   set("Referrer-Policy", "strict-origin-when-cross-origin");
