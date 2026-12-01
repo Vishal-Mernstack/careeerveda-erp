@@ -1634,6 +1634,48 @@ export async function appendCandidateShareLog(entry: CandidateShareLogEntry) {
 }
 
 /* -------------------------------------------------------------------------- */
+/* HR interview scheduling -> Google Sheets                                    */
+/* -------------------------------------------------------------------------- */
+
+export const HR_INTERVIEWS_TAB = "HR Interviews";
+
+let hrInterviewsTabReady = false;
+
+/** Create the HR scheduling tab on first use, then keep its header row in place. */
+export async function ensureHrInterviewsTab(): Promise<string> {
+  return withFriendlyError(async () => {
+    const { sheets, spreadsheetId } = await getSheetsClient();
+    if (hrInterviewsTabReady) return HR_INTERVIEWS_TAB;
+
+    const tabs = await listSheetTabs();
+    let sheetName = tabs.tabs.find((tab) => rowKey(tab.name) === rowKey(HR_INTERVIEWS_TAB))?.name;
+    if (!sheetName) {
+      await sheets.spreadsheets.batchUpdate({
+        spreadsheetId,
+        requestBody: { requests: [{ addSheet: { properties: { title: HR_INTERVIEWS_TAB } } }] },
+      });
+      sheetName = HR_INTERVIEWS_TAB;
+    }
+
+    const headerResponse = await sheets.spreadsheets.values.get({
+      spreadsheetId,
+      range: a1SheetRange(sheetName, "A1:Z1"),
+    });
+    if (!(headerResponse.data.values?.[0] ?? []).length) {
+      await sheets.spreadsheets.values.update({
+        spreadsheetId,
+        range: a1SheetRange(sheetName, `A1:${columnLetter(HR_INTERVIEW_HEADERS.length - 1)}1`),
+        valueInputOption: "USER_ENTERED",
+        requestBody: { values: [[...HR_INTERVIEW_HEADERS]] },
+      });
+    }
+
+    hrInterviewsTabReady = true;
+    return sheetName;
+  });
+}
+
+/* -------------------------------------------------------------------------- */
 /* Company sharing -> Google Sheets                                            */
 /* -------------------------------------------------------------------------- */
 
