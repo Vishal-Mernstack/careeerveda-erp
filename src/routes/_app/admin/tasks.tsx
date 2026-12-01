@@ -40,7 +40,7 @@ export const Route = createFileRoute("/_app/admin/tasks")({
 function AdminTasksPage() {
   const qc = useQueryClient();
   const teamQ = useQuery({ queryKey: ["team-profiles"], queryFn: () => listTeamProfiles() });
-  const tasksQ = useQuery({ queryKey: ["admin-tasks"], queryFn: () => listMyTasks() });
+  const tasksQ = useQuery({ queryKey: ["admin-tasks"], queryFn: () => listMyTasks(), refetchInterval: 15000 });
   const [form, setForm] = useState({
     title: "",
     description: "",
@@ -79,8 +79,10 @@ function AdminTasksPage() {
     onError: (e) => toast.error(e.message),
   });
 
-  const members = (teamQ.data ?? []).filter((p) => p.role !== "admin" && p.active);
+  const members = (teamQ.data ?? []).filter((p) => p.active);
 
+  const [creatorFilter,setCreatorFilter]=useState("");
+  const visibleTasks=(tasksQ.data??[]).filter(t=>!creatorFilter||t.assigned_by===creatorFilter);
   return (
     <div className="space-y-6">
       <div>
@@ -183,20 +185,21 @@ function AdminTasksPage() {
         <Card className="border-slate-200 shadow-none">
           <CardHeader>
             <CardTitle className="text-base">All tasks</CardTitle>
+            <label className="text-sm">Assigned by<select className="block w-full rounded border p-2" value={creatorFilter} onChange={e=>setCreatorFilter(e.target.value)}><option value="">All assigners</option>{[...new Map((tasksQ.data??[]).map(t=>[t.assigned_by,t.assigned_by_name])).entries()].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
           </CardHeader>
           <CardContent>
             <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Task</TableHead>
-                  <TableHead>Assignee</TableHead>
+                  <TableHead>Assignee</TableHead><TableHead>Assigned by</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Priority</TableHead>
                   <TableHead>Deadline</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {(tasksQ.data ?? []).map((t) => {
+                {visibleTasks.map((t) => {
                   const assignee = (teamQ.data ?? []).find((p) => p.id === t.assignee_id);
                   return (
                     <TableRow key={t.id}>
@@ -204,16 +207,16 @@ function AdminTasksPage() {
                         <div className="font-medium">{t.title}</div>
                         <div className="text-xs text-slate-500">{t.description}</div>
                       </TableCell>
-                      <TableCell>{assignee?.fullName || t.assignee_id}</TableCell>
+                      <TableCell>{assignee?.fullName || t.assignee_id}</TableCell><TableCell>{t.assigned_by_name}<div className="text-xs capitalize">{t.assigned_by_role}</div></TableCell>
                       <TableCell className="capitalize">{t.status.replace("_", " ")}</TableCell>
                       <TableCell className="capitalize">{t.priority}</TableCell>
                       <TableCell>{t.deadline || "—"}</TableCell>
                     </TableRow>
                   );
                 })}
-                {(tasksQ.data ?? []).length === 0 ? (
+                {visibleTasks.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={5} className="text-center text-slate-500">
+                    <TableCell colSpan={6} className="text-center text-slate-500">
                       No tasks yet.
                     </TableCell>
                   </TableRow>
