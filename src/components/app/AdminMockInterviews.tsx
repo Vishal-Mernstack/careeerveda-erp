@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getAdminMockInterviews, listAdminMockSheets, updateAdminMockField } from "@/lib/backend/mock-interviews";
 import { displayMockValue, type MockRecord, type MockField } from "@/lib/mock-sheet";
 import { normalizeSheetText } from "@/lib/sheet-quality";
-import { Card,CardHeader,CardTitle,CardContent } from "@/components/ui/card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 export function AdminMockInterviews(){

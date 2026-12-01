@@ -33,7 +33,7 @@ import {
 import {
   appendGoogleSheetRow,
   createSheetTab,
-  listGoogleSheetsTabs,
+  listCandidateSourceSheets,
   readGoogleSheet,
   syncCandidatePipelineCounts,
   updateApplicationFeedbackSheet,
@@ -143,8 +143,8 @@ export function CandidatesWorkspace() {
   const isAdmin = profile.role === "admin";
 
   const tabsQ = useQuery({
-    queryKey: ["google-sheet-tabs"],
-    queryFn: () => listGoogleSheetsTabs(),
+    queryKey: ["candidate-source-sheets"],
+    queryFn: () => listCandidateSourceSheets(),
   });
   const [candidateSheet, setCandidateSheet] = useState<string | null>(null);
 
@@ -201,7 +201,7 @@ export function CandidatesWorkspace() {
     await Promise.all([
       qc.invalidateQueries({ queryKey: ["candidates-pipeline"] }),
       qc.invalidateQueries({ queryKey: ["candidate-share-recipients"] }),
-      qc.invalidateQueries({ queryKey: ["google-sheet-tabs"] }),
+      qc.invalidateQueries({ queryKey: ["candidate-source-sheets"] }),
       qc.invalidateQueries({ queryKey: ["google-sheet-rows"] }),
     ]);
   }

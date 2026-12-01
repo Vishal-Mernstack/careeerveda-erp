@@ -188,8 +188,8 @@ function InterviewDialog({
         <DialogHeader>
           <DialogTitle>{interview ? "Edit interview" : "Schedule HR interview"}</DialogTitle>
           <DialogDescription>
-            Saved to the <span className="font-medium">{sheetName || "HR Interviews"}</span> tab.
-            HR can see the updated schedule immediately.
+            Saved to the <span className="font-medium">{sheetName || "HR Interviews"}</span> tab. HR
+            can see the updated schedule immediately.
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -303,12 +303,16 @@ export function HrInterviewsWorkspace() {
   const filtered = useMemo(() => {
     const query = normalizeSheetText(search);
     return interviews.filter((interview) => {
-      const matchesStatus = status === "all" || normalizeSheetText(interview.status) === normalizeSheetText(status);
+      const matchesStatus =
+        status === "all" || normalizeSheetText(interview.status) === normalizeSheetText(status);
       const matchesQuery =
         !query ||
-        [interview.candidateName, interview.companyName, interview.interviewer, interview.notes].some(
-          (value) => normalizeSheetText(value).includes(query),
-        );
+        [
+          interview.candidateName,
+          interview.companyName,
+          interview.interviewer,
+          interview.notes,
+        ].some((value) => normalizeSheetText(value).includes(query));
       return matchesStatus && matchesQuery;
     });
   }, [interviews, search, status]);
@@ -352,7 +356,9 @@ export function HrInterviewsWorkspace() {
 
       {viewQ.isError ? (
         <div className="rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-          {viewQ.error instanceof Error ? viewQ.error.message : "Could not load the HR interview sheet."}
+          {viewQ.error instanceof Error
+            ? viewQ.error.message
+            : "Could not load the HR interview sheet."}
         </div>
       ) : null}
 
@@ -452,7 +458,9 @@ export function HrInterviewsWorkspace() {
                 <TableBody>
                   {filtered.map((interview) => (
                     <TableRow key={interview.rowNumber} className="align-top">
-                      <TableCell className="font-medium">{interview.candidateName || "—"}</TableCell>
+                      <TableCell className="font-medium">
+                        {interview.candidateName || "—"}
+                      </TableCell>
                       <TableCell>{interview.companyName || "—"}</TableCell>
                       <TableCell>
                         <div className="flex items-center gap-1 text-sm">

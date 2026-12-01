@@ -3,6 +3,7 @@ import {
   customerRecordsFromTable,
   isCandidateIntakeTab,
   isCandidatePipelineHeaders,
+  isCandidateSourceSheet,
   normalizeServiceAccountPrivateKey,
 } from "@/lib/backend/google-sheets";
 
@@ -20,7 +21,20 @@ describe("candidate sheet detection", () => {
     expect(isCandidateIntakeTab("Sheet3")).toBe(false);
     expect(isCandidateIntakeTab("Sheet7", ["Assignment ID", "Candidate Name"])).toBe(false);
     expect(isCandidateIntakeTab("Sheet8", ["Share ID", "Candidate Name"])).toBe(false);
-    expect(isCandidateIntakeTab("candidates_details", ["Customer Name", "Customer Email"])).toBe(true);
+    expect(isCandidateIntakeTab("candidates_details", ["Customer Name", "Customer Email"])).toBe(
+      true,
+    );
+  });
+
+  it("offers only candidate pipelines and intake tabs as candidate sources", () => {
+    expect(isCandidateSourceSheet("Sheet2", ["Name", "Phone", "Mock Status"])).toBe(true);
+    expect(isCandidateSourceSheet("candidates_details", ["Customer Name", "Customer Email"])).toBe(
+      true,
+    );
+    expect(isCandidateSourceSheet("Sheet9", ["Share ID", "Company Name"])).toBe(false);
+    expect(isCandidateSourceSheet("HR Interviews", ["Interview ID", "Candidate Name"])).toBe(false);
+    expect(isCandidateSourceSheet("Candidate Shares", ["Share ID", "Candidate Name"])).toBe(false);
+    expect(isCandidateSourceSheet("Sheet7", ["Assignment ID", "Sync Status"])).toBe(false);
   });
 
   it("normalizes a private key copied with literal newline escapes", () => {

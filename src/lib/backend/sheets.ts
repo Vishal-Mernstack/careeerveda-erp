@@ -12,6 +12,7 @@ import {
   createPipelineSheet,
   getCustomerRecords,
   getSheetsStatus,
+  listCandidateSourceTabs,
   listSheetTabs,
   readAllSheetTabs,
   readSheetRows,
@@ -67,6 +68,17 @@ export const listGoogleSheetsTabs = createServerFn({ method: "GET" })
       const profile = await requireSheetsUser(context);
       assertNavPermission(profile, "sheets");
       return listSheetTabs();
+    }),
+  );
+
+/** Only real candidate pipelines/intake tabs; unrelated tabs must not be offered as sources. */
+export const listCandidateSourceSheets = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .handler(
+    withSecurity(async ({ context }: { context: SheetsContext }) => {
+      const profile = await requireSheetsUser(context);
+      assertNavPermission(profile, "sheets");
+      return listCandidateSourceTabs();
     }),
   );
 

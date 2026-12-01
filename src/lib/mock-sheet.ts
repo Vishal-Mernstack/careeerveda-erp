@@ -111,7 +111,7 @@ export function parseMockSheet(sheetName:string, rows:string[][]) {
     const unavailableFields=fieldNames.filter(field=>mapping?.[field]===undefined);
     records.push({...record,rawStatus,attempt,interviewState:stateOf(rawStatus,record.callingStatus,record.date),issues,missingFields,unavailableFields,editableFields,headerRow,sourceVersion:mockRowSnapshot(row),sheetName,rowNumber:index+1});
   }
-  return {records,headerCount,skipped};
+  return { records, headerCount, skipped };
 }
 export function uniqueMockRecords(records:MockRecord[]) {
   const seen=new Set<string>();

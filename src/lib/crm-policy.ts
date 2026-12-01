@@ -1,5 +1,7 @@
 export function canAssignTasks(profile: { role: string; department: string | null }) {
-  return profile.role === "admin" || profile.department === "Backend" || profile.department === "HR";
+  return (
+    profile.role === "admin" || profile.department === "Backend" || profile.department === "HR"
+  );
 }
 
 /** People outside the HR department who own the HR interview schedule. */

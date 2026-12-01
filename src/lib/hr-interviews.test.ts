@@ -11,9 +11,37 @@ const headers = [...HR_INTERVIEW_HEADERS];
 describe("HR interview sheet parsing", () => {
   it("parses rows and skips blank rows", () => {
     const interviews = parseHrInterviewRows(headers, [
-      { rowNumber: 2, values: ["ID-1", "Aarav", "TechNova", "2026-12-05", "11:30", "Trivani", "Scheduled", "Round 1", "Tamanna", "2026-12-01"] },
+      {
+        rowNumber: 2,
+        values: [
+          "ID-1",
+          "Aarav",
+          "TechNova",
+          "2026-12-05",
+          "11:30",
+          "Trivani",
+          "Scheduled",
+          "Round 1",
+          "Tamanna",
+          "2026-12-01",
+        ],
+      },
       { rowNumber: 3, values: Array(10).fill("") },
-      { rowNumber: 4, values: ["ID-2", "Neha", "CloudPulse", "", "", "", "Cancelled", "", "Tamanna", "2026-12-01"] },
+      {
+        rowNumber: 4,
+        values: [
+          "ID-2",
+          "Neha",
+          "CloudPulse",
+          "",
+          "",
+          "",
+          "Cancelled",
+          "",
+          "Tamanna",
+          "2026-12-01",
+        ],
+      },
     ]);
     expect(interviews).toHaveLength(2);
     expect(interviews[0]).toMatchObject({
@@ -57,7 +85,18 @@ describe("HR interview sheet parsing", () => {
         addedBy: "Tamanna",
         addedAt: "2026-12-01T00:00:00.000Z",
       }),
-    ).toEqual(["ID-1", "Aarav", "TechNova", "2026-12-05", "11:30", "Trivani", "Scheduled", "Round 1", "Tamanna", "2026-12-01T00:00:00.000Z"]);
+    ).toEqual([
+      "ID-1",
+      "Aarav",
+      "TechNova",
+      "2026-12-05",
+      "11:30",
+      "Trivani",
+      "Scheduled",
+      "Round 1",
+      "Tamanna",
+      "2026-12-01T00:00:00.000Z",
+    ]);
   });
 });
 
