@@ -126,6 +126,7 @@ export const readGoogleSheet = createServerFn({ method: "GET" })
         data: { limit?: number | undefined; sheetName?: string | undefined };
       }) => {
         const profile = await requireSheetsUser(context);
+        assertAdmin(profile);
         assertNavPermission(profile, "sheets");
         const sheetName = await resolveSheetName(data.sheetName);
         return readSheetRows(data.limit ?? 200, sheetName);
@@ -146,6 +147,7 @@ export const readAllGoogleSheets = createServerFn({ method: "GET" })
         data: { limit?: number | undefined };
       }) => {
         const profile = await requireSheetsUser(context);
+        assertAdmin(profile);
         assertNavPermission(profile, "sheets");
         return readAllSheetTabs(data.limit ?? 200);
       },
@@ -165,6 +167,7 @@ export const appendGoogleSheetRow = createServerFn({ method: "POST" })
         data: { values: string[]; sheetName?: string | undefined };
       }) => {
         const profile = await requireSheetsUser(context);
+        assertAdmin(profile);
         assertNavPermission(profile, "sheets");
         const sheetName = await resolveSheetName(data.sheetName);
         assertWritableSheet(sheetName, profile);
@@ -298,6 +301,7 @@ export const getCustomers = createServerFn({ method: "GET" })
   .handler(
     withSecurity(async ({ context }: { context: SheetsContext }) => {
       const profile = await requireSheetsUser(context);
+        assertAdmin(profile);
       assertNavPermission(profile, "sheets");
       return getCustomerRecords();
     }),
@@ -316,6 +320,7 @@ export const syncCandidatePipelineCounts = createServerFn({ method: "POST" })
         data?: { sheetName?: string | undefined } | undefined;
       }) => {
         const profile = await requireSheetsUser(context);
+        assertAdmin(profile);
         const sheetName = await resolveSheetName(data?.sheetName);
         const result = await syncPipelineCounts(sheetName);
         await logActivity({
