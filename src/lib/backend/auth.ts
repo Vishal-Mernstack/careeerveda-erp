@@ -120,6 +120,27 @@ export async function grantSharedPageAccess(
   if (oid) await users.updateOne({ _id: oid, active: { $ne: false } }, update);
 }
 
+async function restoreSharedPageAccess(user: UserDoc) {
+  if (user.navPermissions?.shared === true) return user;
+  const recipientMatch = [
+    { recipientType: "user", recipientValue: String(user._id) },
+    ...(user.department
+      ? [{ recipientType: "department", recipientValue: user.department }]
+      : []),
+  ];
+  const [candidateShare, companyShare] = await Promise.all(
+    ["candidate_shares", "company_shares"].map((collection) =>
+      getCollection<{ active?: boolean; recipientType?: string; recipientValue?: string }>(
+        collection,
+      ).findOne({ active: true, $or: recipientMatch }),
+    ),
+  );
+  if (!candidateShare && !companyShare) return user;
+
+  await grantSharedPageAccess("user", String(user._id));
+  return { ...user, navPermissions: { ...user.navPermissions, shared: true } };
+}
+
 async function getDemoUser() {
   const users = await getCollection<UserDoc>("users");
   let user = await users.findOne({ role: "admin", active: { $ne: false } });
@@ -152,7 +173,8 @@ async function currentUser() {
   if (demoModeEnabled()) return getDemoUser();
   const userId = await userIdFromCookie();
   if (!userId) return null;
-  return getUserById(userId);
+  const user = await getUserById(userId);
+  return user ? restoreSharedPageAccess(user) : null;
 }
 
 export const requireAuth = createMiddleware({ type: "function" }).server(async ({ next }) => {
