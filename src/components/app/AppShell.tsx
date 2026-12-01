@@ -12,11 +12,13 @@ import {
   ClipboardList,
   ContactRound,
   UsersRound,
+  CalendarCheck2,
 } from "lucide-react";
 import { logoutFn } from "@/lib/backend/auth";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useSessionProfile } from "@/lib/auth/session-context";
+import { canAccessHrInterviews } from "@/lib/crm-policy";
 import type { NavPermission } from "@/lib/domain";
 
 type NavItem = {
@@ -24,6 +26,14 @@ type NavItem = {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   permission?: NavPermission;
+  show?: (profile: { role: string; department: string | null; email: string }) => boolean;
+};
+
+const hrInterviewsNav: NavItem = {
+  to: "/hr-interviews",
+  label: "HR Interviews",
+  icon: CalendarCheck2,
+  show: canAccessHrInterviews,
 };
 
 const adminNav: NavItem[] = [
@@ -35,6 +45,7 @@ const adminNav: NavItem[] = [
   { to: "/candidates", label: "Candidates", icon: ContactRound },
   { to: "/students", label: "students", icon: UsersRound },
   { to: "/sheets", label: "Google Sheets", icon: Sheet },
+  hrInterviewsNav,
   { to: "/admin/settings", label: "Settings", icon: Settings },
 ];
 
@@ -48,6 +59,7 @@ const memberNav: NavItem[] = [
   { to: "/candidates", label: "Candidates", icon: ContactRound, permission: "candidates" },
   { to: "/students", label: "students", icon: UsersRound, permission: "sheets" },
   { to: "/sheets", label: "Google Sheets", icon: Sheet, permission: "sheets" },
+  hrInterviewsNav,
 ];
 
 export function AppShell() {
@@ -55,7 +67,9 @@ export function AppShell() {
   const router = useRouter();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const nav = (profile.role === "admin" ? adminNav : memberNav).filter(
-    (item) => !item.permission || profile.navPermissions?.[item.permission],
+    (item) =>
+      (!item.permission || profile.navPermissions?.[item.permission]) &&
+      (!item.show || item.show(profile)),
   );
 
   async function logout() {

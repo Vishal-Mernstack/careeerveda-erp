@@ -134,3 +134,16 @@ Admins can share a company from the **Company search** cards using **Share**. It
 - Members see directly shared companies in **Company search** even when none of their shared candidates applied there. **Shared With Me** lists them under **Shared companies**, grouped by the same date/sort filters as candidates.
 - A recipient with **Allow row updates** can click **Details** on the company card to edit `Role`, `Company Status`, `Open Positions`, and `New Company Notified`; saving writes those cells back to the company row. View-only recipients cannot edit.
 - Admins see and can edit every company row. As with candidates, Google-side access remains owned by the service account — this portal enforces the permission before sending an update to Google Sheets.
+
+## HR interview scheduling at `/hr-interviews`
+
+The **HR Interviews** page is where Tamanna (and HR) schedule interviews and HR checks how many are aligned. It reads and writes a dedicated `HR Interviews` tab in the same spreadsheet; the tab and its header row are created automatically on first use:
+
+```text
+Interview ID | Candidate Name | Company Name | Interview Date | Interview Time | HR Interviewer | Status | Notes | Added By | Added At
+```
+
+- **Schedule interview** appends a row; the pencil on any row edits it in place. Statuses are `Scheduled`, `Confirmed`, `Rescheduled`, `Completed`, and `Cancelled`.
+- The page shows **Interviews aligned** (rows with a date that are not completed or cancelled), **Upcoming**, **Completed**, and **Cancelled** counts, plus a searchable/filterable table. It refreshes every 15 seconds and on window focus, so edits made directly in Google Sheets appear automatically.
+- Access is enforced on both the route and every server function: admins, members in the `HR` department, and the named scheduling owner `tamanna@gmail.com` (`HR_INTERVIEW_ALLOWED_EMAILS` in `src/lib/crm-policy.ts`). Other members get a 403 from the server and no sidebar link.
+- The tab is discovered by name, not by the pipeline header signatures, so it does not interfere with `Sheet2`–`Sheet8` or the sharing logs. `Sheet9` remains the company-share log and is not the interview schedule.

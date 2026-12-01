@@ -15,6 +15,7 @@ import { Route as LoginRouteImport } from "./routes/login";
 import { Route as AppAdminRouteImport } from "./routes/_app/admin";
 import { Route as AppAppRouteImport } from "./routes/_app/app";
 import { Route as AppCandidatesRouteImport } from "./routes/_app/candidates";
+import { Route as AppHrInterviewsRouteImport } from "./routes/_app/hr-interviews";
 import { Route as AppSheetsRouteImport } from "./routes/_app/sheets";
 import { Route as AppStudentsRouteImport } from "./routes/_app/students";
 import { Route as AppAdminIndexRouteImport } from "./routes/_app/admin/index";
@@ -59,6 +60,11 @@ const AppAppRoute = AppAppRouteImport.update({
 const AppCandidatesRoute = AppCandidatesRouteImport.update({
   id: "/candidates",
   path: "/candidates",
+  getParentRoute: () => AppRoute,
+} as any);
+const AppHrInterviewsRoute = AppHrInterviewsRouteImport.update({
+  id: "/hr-interviews",
+  path: "/hr-interviews",
   getParentRoute: () => AppRoute,
 } as any);
 const AppSheetsRoute = AppSheetsRouteImport.update({
@@ -148,6 +154,7 @@ export interface FileRoutesByFullPath {
   "/admin": typeof AppAdminRouteWithChildren;
   "/app": typeof AppAppRouteWithChildren;
   "/candidates": typeof AppCandidatesRoute;
+  "/hr-interviews": typeof AppHrInterviewsRoute;
   "/sheets": typeof AppSheetsRoute;
   "/students": typeof AppStudentsRoute;
   "/admin/activity": typeof AppAdminActivityRoute;
@@ -169,6 +176,7 @@ export interface FileRoutesByTo {
   "/": typeof IndexRoute;
   "/login": typeof LoginRoute;
   "/candidates": typeof AppCandidatesRoute;
+  "/hr-interviews": typeof AppHrInterviewsRoute;
   "/sheets": typeof AppSheetsRoute;
   "/students": typeof AppStudentsRoute;
   "/admin/activity": typeof AppAdminActivityRoute;
@@ -194,6 +202,7 @@ export interface FileRoutesById {
   "/_app/admin": typeof AppAdminRouteWithChildren;
   "/_app/app": typeof AppAppRouteWithChildren;
   "/_app/candidates": typeof AppCandidatesRoute;
+  "/_app/hr-interviews": typeof AppHrInterviewsRoute;
   "/_app/sheets": typeof AppSheetsRoute;
   "/_app/students": typeof AppStudentsRoute;
   "/_app/admin/activity": typeof AppAdminActivityRoute;
@@ -219,6 +228,7 @@ export interface FileRouteTypes {
     | "/admin"
     | "/app"
     | "/candidates"
+    | "/hr-interviews"
     | "/sheets"
     | "/students"
     | "/admin/activity"
@@ -240,6 +250,7 @@ export interface FileRouteTypes {
     | "/"
     | "/login"
     | "/candidates"
+    | "/hr-interviews"
     | "/sheets"
     | "/students"
     | "/admin/activity"
@@ -264,6 +275,7 @@ export interface FileRouteTypes {
     | "/_app/admin"
     | "/_app/app"
     | "/_app/candidates"
+    | "/_app/hr-interviews"
     | "/_app/sheets"
     | "/_app/students"
     | "/_app/admin/activity"
@@ -330,6 +342,13 @@ declare module "@tanstack/react-router" {
       path: "/candidates";
       fullPath: "/candidates";
       preLoaderRoute: typeof AppCandidatesRouteImport;
+      parentRoute: typeof AppRoute;
+    };
+    "/_app/hr-interviews": {
+      id: "/_app/hr-interviews";
+      path: "/hr-interviews";
+      fullPath: "/hr-interviews";
+      preLoaderRoute: typeof AppHrInterviewsRouteImport;
       parentRoute: typeof AppRoute;
     };
     "/_app/sheets": {
@@ -508,6 +527,7 @@ interface AppRouteChildren {
   AppAdminRoute: typeof AppAdminRouteWithChildren;
   AppAppRoute: typeof AppAppRouteWithChildren;
   AppCandidatesRoute: typeof AppCandidatesRoute;
+  AppHrInterviewsRoute: typeof AppHrInterviewsRoute;
   AppSheetsRoute: typeof AppSheetsRoute;
   AppStudentsRoute: typeof AppStudentsRoute;
 }
@@ -516,6 +536,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAdminRoute: AppAdminRouteWithChildren,
   AppAppRoute: AppAppRouteWithChildren,
   AppCandidatesRoute: AppCandidatesRoute,
+  AppHrInterviewsRoute: AppHrInterviewsRoute,
   AppSheetsRoute: AppSheetsRoute,
   AppStudentsRoute: AppStudentsRoute,
 };
