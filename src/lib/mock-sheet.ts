@@ -21,11 +21,16 @@ const fields = {
   cvReceived: ["cv received","resume received"],
   id: ["mock interview id","interview id"],
 } as const;
-type Field = keyof typeof fields;
-const fieldNames = Object.keys(fields) as Field[];
+export type MockField = keyof typeof fields;
+type Field = MockField;
+export const mockFieldNames = Object.keys(fields) as Field[];
+const fieldNames = mockFieldNames;
+export function isMissingMockValue(value:string) { return /^(?:na|n\/a|—|–|-)$/i.test(value.trim()) || !value.trim(); }
+export function displayMockValue(value:string) { return isMissingMockValue(value) ? "NA" : value; }
+export function mockRowSnapshot(row:string[]) { const cells=row.map(v=>String(v??"")); while(cells.length && cells[cells.length-1]==="") cells.pop(); return JSON.stringify(cells); }
 export type MockRecord = Record<Field,string> & {
   sheetName:string; rowNumber:number; interviewState:string; attempt:string;
-  rawStatus:string; issues:string[];
+  rawStatus:string; issues:string[]; missingFields:Field[]; unavailableFields:Field[]; editableFields:Field[]; headerRow:number; sourceVersion:string;
 };
 const months=["January","February","March","April","May","June","July","August","September","October","November","December"];
 export function normalizeIntakeMonth(value:string) {
@@ -62,7 +67,7 @@ function stateOf(status:string, calling:string, date:string) {
 export function parseMockSheet(sheetName:string, rows:string[][]) {
   const records:MockRecord[]=[];
   let mapping:Partial<Record<Field,number>>|undefined;
-  let headerCount=0,skipped=0;
+  let headerCount=0,skipped=0,headerRow=0;
   for(const [index,row] of rows.entries()){
     if(!row.some(v=>v.trim())) continue;
     const keys=row.map(headerKey);
@@ -76,12 +81,12 @@ export function parseMockSheet(sheetName:string, rows:string[][]) {
     const mockTab=/mock/i.test(sheetName);
     const identity=next.name!==undefined||next.email!==undefined||next.phone!==undefined;
     if(identity&&(outreach||((explicitMock||mockTab)&&[next.date,next.interviewer,next.score,next.feedback,next.status].filter(v=>v!==undefined).length>=2))){
-      mapping=next;headerCount++;continue;
+      mapping=next;headerRow=index+1;headerCount++;continue;
     }
     if(!mapping){skipped++;continue;}
     // Stop at an unrelated table header rather than interpreting it as a candidate.
     if(identity&&Object.keys(next).length>=3){mapping=undefined;skipped++;continue;}
-    const value=(field:Field)=>row[mapping?.[field]??-1]?.trim()??"";
+    const value=(field:Field)=>{ const v=row[mapping?.[field]??-1]?.trim()??""; return isMissingMockValue(v)?"":v; };
     const record=Object.fromEntries(fieldNames.map(field=>[field,value(field)])) as Record<Field,string>;
     if(!(record.name||record.email||record.phone)){skipped++;continue;}
     const rawStatus=record.status;
@@ -100,7 +105,10 @@ export function parseMockSheet(sheetName:string, rows:string[][]) {
     record.message=normalizeInterviewDate(record.message);
     if(record.date&&!/^\d{4}-\d{2}-\d{2}$/.test(record.date)) issues.push("Check interview date");
     const attempt=rawStatus.match(/\b(\d+)(?:st|nd|rd|th)\b/i)?.[1]??"";
-    records.push({...record,rawStatus,attempt,interviewState:stateOf(rawStatus,record.callingStatus,record.date),issues,sheetName,rowNumber:index+1});
+    const editableFields=fieldNames.filter(field=>mapping?.[field]!==undefined && field!=="id");
+    const missingFields=editableFields.filter(field=>!record[field]);
+    const unavailableFields=fieldNames.filter(field=>mapping?.[field]===undefined);
+    records.push({...record,rawStatus,attempt,interviewState:stateOf(rawStatus,record.callingStatus,record.date),issues,missingFields,unavailableFields,editableFields,headerRow,sourceVersion:mockRowSnapshot(row),sheetName,rowNumber:index+1});
   }
   return {records,headerCount,skipped};
 }
@@ -127,5 +135,10 @@ export function summarizeMockRecords(records:MockRecord[]) {
     const email=validEmail(r.email),phone=normalizePhone(r.phone),linked=emailsByPhone.get(phone);
     people.add(email?"email:"+email:phone&&linked?.size===1?"email:"+[...linked][0]:phone?"phone:"+phone:"row:"+r.sheetName+":"+r.rowNumber);
   }
-  return {records:records.length,estimatedPeople:people.size,completed:records.filter(r=>r.interviewState==="Completed").length,booked:records.filter(r=>r.callingStatus==="booked").length,notRecorded:records.filter(r=>r.interviewState==="Not recorded").length,needsReview:records.filter(r=>r.issues.length>0).length};
+  return {records:records.length,estimatedPeople:people.size,completed:records.filter(r=>r.interviewState==="Completed").length,booked:records.filter(r=>r.callingStatus==="booked").length,notRecorded:records.filter(r=>r.interviewState==="Not recorded").length,needsReview:records.filter(r=>r.issues.length>0).length,missingFields:records.reduce((sum,r)=>sum+r.missingFields.length,0),incompleteRecords:records.filter(r=>r.missingFields.length>0).length};
+}
+
+export function resolveMockColumn(headers:string[], field:MockField) {
+  const matches=headers.map((value,index)=>fields[field].some(alias=>headerKey(alias)===headerKey(value))?index:-1).filter(index=>index>=0);
+  return matches.length===1?matches[0]!:-1;
 }
