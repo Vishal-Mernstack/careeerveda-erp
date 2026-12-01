@@ -1,9 +1,9 @@
 import { headerKey, normalizeSheetText, normalizePhone } from "./sheet-quality";
 
 const fields = {
-  name: ["name","candidate name","student name","full name","customer name"],
+  name: ["name","candidate name","student name","full name","customer name","student","candidate","customer","student full name"],
   email: ["email","email id","email address","candidate email","student email","customer email"],
-  phone: ["phone","mobile","phone number","mobile number","contact number","customer phone","phn no","phone no"],
+  phone: ["phone","mobile","phone number","mobile number","contact number","customer phone","phn no","phone no","contact","contact no","mobile no","ph no","phn number","student phone","whatsapp number"],
   course: ["course","course name","program"],
   month: ["month","batch month","intake month"],
   callingStatus: ["calling status","call status"],
@@ -11,12 +11,12 @@ const fields = {
   message: ["message","message date"],
   callingDate: ["calling date","call date"],
   callingRemark: ["calling remark","calling remarks"],
-  date: ["mock date","mock interview date","interview date","scheduled date","booked date","date"],
+  date: ["mock date","mock interview date","interview date","scheduled date","booked date","date","mock interview scheduled date","interview booked date","booking date"],
   timeSlot: ["time slot","interview time"],
   interviewer: ["mock interviewer","interviewer","interviewer name","hr","taken by"],
   score: ["mock score","mock interview score","score","rating","marks"],
-  feedback: ["mock feedback","mock interview feedback","interview feedback","feedback","remarks"],
-  status: ["mock status","mock interview status","hr mock interview status","hr mock status","interview status","status","result"],
+  feedback: ["mock feedback","mock interview feedback","interview feedback","feedback","remarks","hr feedback","mock remarks","interview remarks"],
+  status: ["mock status","mock interview status","hr mock interview status","hr mock status","interview status","status","result","mock interview","hr mock interview","mock round status","interview completion status"],
   cancellationReason: ["pending/cancellation reason","cancellation reason","pending reason"],
   cvReceived: ["cv received","resume received"],
   id: ["mock interview id","interview id"],
@@ -80,7 +80,8 @@ export function parseMockSheet(sheetName:string, rows:string[][]) {
     const outreach=next.course!==undefined&&next.month!==undefined&&next.callingStatus!==undefined&&(next.status!==undefined||next.date!==undefined);
     const mockTab=/mock/i.test(sheetName);
     const identity=next.name!==undefined||next.email!==undefined||next.phone!==undefined;
-    if(identity&&(outreach||((explicitMock||mockTab)&&[next.date,next.interviewer,next.score,next.feedback,next.status].filter(v=>v!==undefined).length>=2))){
+    const interviewEvidence = keys.some(key=>/^(?:hr)?(?:mock|interview)(?:interview)?(?:status|date|feedback|score|interviewer|completionstatus|bookeddate)?$/.test(key)) || (next.date!==undefined && next.status!==undefined && (next.feedback!==undefined || next.timeSlot!==undefined || next.interviewer!==undefined));
+    if(identity&&(outreach||interviewEvidence||((explicitMock||mockTab)&&[next.date,next.interviewer,next.score,next.feedback,next.status].filter(v=>v!==undefined).length>=2))){
       mapping=next;headerRow=index+1;headerCount++;continue;
     }
     if(!mapping){skipped++;continue;}
