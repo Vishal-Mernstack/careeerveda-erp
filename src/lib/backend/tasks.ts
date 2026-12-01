@@ -14,6 +14,8 @@ type TaskDoc = {
   description: string;
   assigneeId: string;
   assignedBy: string;
+  assignedByName?: string;
+  assignedByRole?: string;
   deadline: string | null;
   priority: string;
   status: string;
@@ -22,13 +24,15 @@ type TaskDoc = {
   updatedAt: Date;
 };
 
-function mapTask(t: TaskDoc) {
+function mapTask(t: TaskDoc, creator?: UserDoc) {
   return {
     id: String(t._id),
     title: t.title,
     description: t.description ?? "",
     assignee_id: t.assigneeId,
     assigned_by: t.assignedBy,
+    assigned_by_name: t.assignedByName || creator?.fullName || "Unknown former employee",
+    assigned_by_role: t.assignedByRole || creator?.role || null,
     deadline: t.deadline ?? null,
     priority: t.priority,
     status: t.status,
@@ -61,7 +65,11 @@ export const listMyTasks = createServerFn({ method: "GET" })
       const tasks = await getCollection<TaskDoc>("tasks");
       const filter = profile.role === "admin" ? {} : { $or: [{ assigneeId: profile.id }, { assignedBy: profile.id }] };
       const data = await tasks.find(filter).sort({ createdAt: -1 }).toArray();
-      return data.map(mapTask);
+      const ids = (await Promise.all([...new Set(data.map(t=>t.assignedBy))].map(id=>parseObjectId(id)))).filter((id): id is ObjectId => Boolean(id));
+      const users = await getCollection<UserDoc>("users");
+      const creators = await users.find({_id:{$in:ids}}).toArray();
+      const byId = new Map(creators.map(u=>[String(u._id),u]));
+      return data.map(t=>mapTask(t,byId.get(t.assignedBy)));
     }),
   );
 
@@ -97,6 +105,8 @@ export const createTask = createServerFn({ method: "POST" })
           description: data.description ?? "",
           assigneeId: data.assigneeId,
           assignedBy: profile.id,
+          assignedByName: profile.fullName,
+          assignedByRole: profile.role,
           deadline: data.deadline || null,
           priority: data.priority,
           status: data.status,
@@ -110,7 +120,7 @@ export const createTask = createServerFn({ method: "POST" })
           action: "task_created",
           entityType: "task",
           entityId: String(doc._id),
-          details: { assigneeId: doc.assigneeId, title: doc.title },
+          details: { assigneeId: doc.assigneeId, title: doc.title, assignedByName: doc.assignedByName, assignedByRole: doc.assignedByRole },
         });
         return {
           id: String(doc._id),
