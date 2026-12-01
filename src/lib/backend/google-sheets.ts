@@ -1862,3 +1862,21 @@ export async function appendCompanyShareLog(entry: CompanyShareLogEntry) {
 }
 
 export type SheetsContext = { user?: SessionUser; userId?: string };
+
+export async function readMockInterviewWorkbook() {
+  return withFriendlyError(async () => {
+    const { sheets, spreadsheetId } = await getSheetsClient();
+    const metadata = await sheets.spreadsheets.get({ spreadsheetId, fields: "sheets(properties(title,sheetType,gridProperties(columnCount)),basicFilter,filterViews(filterViewId,title,range,criteria,filterSpecs))" });
+    const tabs = (metadata.data.sheets ?? []).filter(tab => tab.properties?.sheetType === "GRID" && tab.properties.title);
+    const results = [];
+    for (let start=0; start<tabs.length; start+=5) {
+      const batch=tabs.slice(start,start+5);
+      const response=await sheets.spreadsheets.values.batchGet({spreadsheetId, ranges:batch.map(tab=>a1SheetRange(tab.properties!.title!, "A:"+columnLetter(Math.max(0,(tab.properties?.gridProperties?.columnCount ?? 26)-1)))), valueRenderOption:"FORMATTED_VALUE"});
+      if(response.data.valueRanges?.length!==batch.length) throw new Error("Incomplete spreadsheet response");
+      for(const [index,tab] of batch.entries()) {
+        results.push({sheetName:tab.properties!.title!, rows:(response.data.valueRanges?.[index]?.values ?? []).map(row=>row.map(value=>String(value??""))), basicFilter:Boolean(tab.basicFilter), filterViews:(tab.filterViews??[]).map(view=>({title:view.title??"Unnamed filter",id:view.filterViewId??null}))});
+      }
+    }
+    return results;
+  });
+}
