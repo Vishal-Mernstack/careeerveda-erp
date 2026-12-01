@@ -56,6 +56,7 @@ function secret() {
 // active admin, so the whole app (including server functions) works without a
 // password. Never enable it on a deployed/public instance.
 function demoModeEnabled() {
+  if (isProduction()) return false;
   const value = process.env["DEMO_MODE"];
   return value === "1" || value?.toLowerCase() === "true";
 }
@@ -216,7 +217,7 @@ export const loginFn = createServerFn({ method: "POST" })
     withSecurity(
       async ({ data, request }: { data: z.infer<typeof loginSchema>; request: Request }) => {
         assertLoginRateLimit(request);
-        await seedDefaultUsers();
+        if (!isProduction()) await seedDefaultUsers();
         const users = await getCollection<UserDoc>("users");
         const email = data.email.trim().toLowerCase();
         const user = await users.findOne({ email });
