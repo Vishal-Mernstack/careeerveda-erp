@@ -1,11 +1,11 @@
 import { createServerFn } from "@tanstack/react-start";
-import { requireAuth, requireSessionProfile } from "./auth";
+import { requireAuth, requireSessionProfile, type SessionUser } from "./auth";
 import { assertAdmin } from "./guards";
 import { withSecurity } from "./security";
 import { z } from "zod";
 import { listSheetTabs, readMockInterviewWorkbook } from "./google-sheets";
 import { parseMockSheet, uniqueMockRecords, summarizeMockRecords } from "@/lib/mock-sheet";
-type AuthContext = { user?: { id: string }; userId?: string };
+type AuthContext = { user?: SessionUser; userId?: string };
 export const listAdminMockSheets = createServerFn({method:"GET"}).middleware([requireAuth]).handler(withSecurity(async ({context}:{context:AuthContext})=>{
   assertAdmin(await requireSessionProfile(context));
   return (await listSheetTabs()).tabs;
