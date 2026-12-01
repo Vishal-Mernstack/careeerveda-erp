@@ -128,13 +128,18 @@ async function restoreSharedPageAccess(user: UserDoc) {
       ? [{ recipientType: "department", recipientValue: user.department }]
       : []),
   ];
-  const [candidateShare, companyShare] = await Promise.all(
-    ["candidate_shares", "company_shares"].map((collection) =>
-      getCollection<{ active?: boolean; recipientType?: string; recipientValue?: string }>(
-        collection,
-      ).findOne({ active: true, $or: recipientMatch }),
+  const [candidateShares, companyShares] = await Promise.all([
+    getCollection<{ active?: boolean; recipientType?: string; recipientValue?: string }>(
+      "candidate_shares",
     ),
-  );
+    getCollection<{ active?: boolean; recipientType?: string; recipientValue?: string }>(
+      "company_shares",
+    ),
+  ]);
+  const [candidateShare, companyShare] = await Promise.all([
+    candidateShares.findOne({ active: true, $or: recipientMatch }),
+    companyShares.findOne({ active: true, $or: recipientMatch }),
+  ]);
   if (!candidateShare && !companyShare) return user;
 
   await grantSharedPageAccess("user", String(user._id));
