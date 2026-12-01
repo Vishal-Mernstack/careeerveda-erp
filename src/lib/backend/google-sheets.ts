@@ -1,3 +1,4 @@
+import { parseMockSheet, resolveMockColumn, mockRowSnapshot, isMissingMockValue, type MockField } from "@/lib/mock-sheet";
 import { distinctExactRows, isStudentHeader, matchSheetHeader, normalizePhone, normalizeSheetText } from "@/lib/sheet-quality";
 import type { SessionUser } from "./auth";
 
@@ -1881,4 +1882,28 @@ export async function readMockInterviewWorkbook(selectedSheet?: string) {
     }
     return results;
   });
+}
+
+export async function editMockInterviewCell(input:{sheetName:string;rowNumber:number;headerRow:number;sourceVersion:string;field:MockField;value:string}) {
+  const [tab]=await readMockInterviewWorkbook(input.sheetName);
+  if(!tab) throw new Error("Worksheet unavailable");
+  const record=parseMockSheet(tab.sheetName,tab.rows).records.find(r=>r.rowNumber===input.rowNumber);
+  if(!record||record.headerRow!==input.headerRow||record.sourceVersion!==input.sourceVersion) throw new Error("Source row changed. Refresh before editing.");
+  if(!record.editableFields.includes(input.field)) throw new Error("This field has no editable source column");
+  const headers=tab.rows[input.headerRow-1]??[];
+  const column=resolveMockColumn(headers,input.field);
+  if(column<0) throw new Error("Source column is missing or ambiguous");
+  const {sheets,spreadsheetId}=await getSheetsClient(input.sheetName);
+  const end=columnLetter(Math.max(headers.length,tab.rows[input.rowNumber-1]?.length??0)-1);
+  const check=await sheets.spreadsheets.values.batchGet({spreadsheetId,ranges:[a1SheetRange(input.sheetName,"A"+input.headerRow+":"+end+input.headerRow),a1SheetRange(input.sheetName,"A"+input.rowNumber+":"+end+input.rowNumber)],valueRenderOption:"FORMATTED_VALUE"});
+  const currentHeader=(check.data.valueRanges?.[0]?.values?.[0]??[]).map(String);
+  const currentRow=(check.data.valueRanges?.[1]?.values?.[0]??[]).map(String);
+  if(mockRowSnapshot(currentHeader)!==mockRowSnapshot(headers)||mockRowSnapshot(currentRow)!==input.sourceVersion) throw new Error("Source changed during editing. Refresh and retry.");
+  const range=a1SheetRange(input.sheetName,columnLetter(column)+input.rowNumber);
+  const formula=await sheets.spreadsheets.values.get({spreadsheetId,range,valueRenderOption:"FORMULA"});
+  if(String(formula.data.values?.[0]?.[0]??"").startsWith("=")) throw new Error("Formula cells cannot be overwritten here");
+  const value=isMissingMockValue(input.value)?"":input.value.trim();
+  await sheets.spreadsheets.values.update({spreadsheetId,range,valueInputOption:"RAW",requestBody:{values:[[value]]}});
+  invalidatePipelineDiscoveryCache();
+  return {range,field:input.field};
 }
