@@ -1,5 +1,5 @@
 import { describe,it,expect } from "vitest";
-import { parseMockSheet,uniqueMockRecords } from "./mock-sheet";
+import { parseMockSheet,uniqueMockRecords,displayMockValue,isMissingMockValue,mockRowSnapshot,resolveMockColumn } from "./mock-sheet";
 describe("mock interview ingestion",()=>{
   it("detects headers after titles and preserves physical row numbers",()=>{
     const result=parseMockSheet("Sheet2",[["December report"],[],["Student Name","Mock Score","Mock Status"],["Asha","8","Passed"],["Mock Status","Student Name","Mock Score"],["Pending","Ravi",""]]);
@@ -28,5 +28,27 @@ describe("customer and calling sheet schemas",()=>{
     const result=parseMockSheet("Sheet8",rows);
     expect(result.records).toHaveLength(2);
     expect(result.records[0]).toMatchObject({phone:"9000000003",date:"2026-12-03",timeSlot:"03:30:00",interviewState:"Booked (completion unknown)",callingRemark:"Call again",issues:["Missing name","Missing email"]});
+  });
+});
+
+describe("missing field handling",()=>{
+  it("preserves valid zero and negative answers while identifying placeholders",()=>{
+    for(const value of ["","   ","NA","N/A","—"]) expect(isMissingMockValue(value)).toBe(true);
+    for(const value of ["0","No","Pending","Not completed"]) expect(isMissingMockValue(value)).toBe(false);
+    expect(displayMockValue("")).toBe("NA");
+    expect(displayMockValue("0")).toBe("0");
+  });
+  it("distinguishes missing cells from absent columns",()=>{
+    const result=parseMockSheet("Mock Interviews",[["Name","Mock Score","Mock Status","Feedback"],["Student A","0","NA",""]]);
+    expect(result.records[0]?.missingFields).toEqual(["feedback","status"]);
+    expect(result.records[0]?.unavailableFields).toContain("email");
+    expect(result.records[0]?.editableFields).toContain("feedback");
+    expect(result.records[0]?.editableFields).not.toContain("email");
+    expect(result.records[0]?.score).toBe("0");
+  });
+  it("rejects ambiguous columns and detects changes in source rows",()=>{
+    expect(resolveMockColumn(["Name","Email","Email id"],"email")).toBe(-1);
+    expect(mockRowSnapshot(["A",""])).toBe(mockRowSnapshot(["A"]));
+    expect(mockRowSnapshot(["A","0"])).not.toBe(mockRowSnapshot(["A",""]));
   });
 });
