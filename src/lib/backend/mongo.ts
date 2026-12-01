@@ -16,9 +16,16 @@ function uri() {
 // bundle (a static import makes the page crash during hydration).
 export async function getMongoClient() {
   if (!globalThis.__mongoClientPromise) {
-    const { MongoClient: Client } = await import("mongodb");
-    const client = new Client(uri());
-    globalThis.__mongoClientPromise = client.connect();
+    const pending = (async () => {
+      const { MongoClient: Client } = await import("mongodb");
+      const client = new Client(uri(), { maxPoolSize: 10, minPoolSize: 0, maxIdleTimeMS: 60000, serverSelectionTimeoutMS: 10000 });
+      try { return await client.connect(); }
+      catch (error) { await client.close().catch(() => {}); throw error; }
+    })();
+    globalThis.__mongoClientPromise = pending;
+    void pending.catch(() => {
+      if (globalThis.__mongoClientPromise === pending) globalThis.__mongoClientPromise = undefined;
+    });
   }
   return globalThis.__mongoClientPromise;
 }
