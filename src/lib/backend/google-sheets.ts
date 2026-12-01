@@ -1863,11 +1863,13 @@ export async function appendCompanyShareLog(entry: CompanyShareLogEntry) {
 
 export type SheetsContext = { user?: SessionUser; userId?: string };
 
-export async function readMockInterviewWorkbook() {
+export async function readMockInterviewWorkbook(selectedSheet?: string) {
   return withFriendlyError(async () => {
     const { sheets, spreadsheetId } = await getSheetsClient();
     const metadata = await sheets.spreadsheets.get({ spreadsheetId, fields: "sheets(properties(title,sheetType,gridProperties(columnCount)),basicFilter,filterViews(filterViewId,title,range,criteria,filterSpecs))" });
-    const tabs = (metadata.data.sheets ?? []).filter(tab => tab.properties?.sheetType === "GRID" && tab.properties.title);
+    const available = (metadata.data.sheets ?? []).filter(tab => tab.properties?.sheetType === "GRID" && tab.properties.title);
+    const tabs = selectedSheet ? available.filter(tab => tab.properties?.title === selectedSheet) : available;
+    if (selectedSheet && !tabs.length) throw new Error("Selected worksheet no longer exists. Refresh the sheet list.");
     const results = [];
     for (let start=0; start<tabs.length; start+=5) {
       const batch=tabs.slice(start,start+5);
