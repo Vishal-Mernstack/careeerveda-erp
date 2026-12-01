@@ -64,6 +64,25 @@ function stateOf(status:string, calling:string, date:string) {
   if(c==="booked"&&date) return "Booked (completion unknown)";
   return "Not recorded";
 }
+// Recognize the numbered HR intake layout even when optional headers differ.
+function sheet9Header(row:string[]): Partial<Record<Field,number>> | undefined {
+  const keys=row.map(v=>headerKey(v.replace(/&(?:nbsp|#160|#x20|#32);/gi," ")));
+  const expected=["sno","name","phnno","emailid","course","month","callingdate","message","callingstatus","callingremark","bookeddate","timeslot","interviewstatus","pendingcancellationreason","feedback","cvreceived"];
+  const columns:Field[]=["name","phone","email","course","month","callingDate","message","callingStatus","callingRemark","date","timeSlot","status","cancellationReason","feedback","cvReceived"];
+  for(let start=0;start<keys.length;start++){
+    if(!["sno","serialno","srno","slno"].includes(keys[start]??"")) continue;
+    if(keys[start+1]!=="name" || !["phnno","phoneno","phone","mobile","mobileno","contactno"].includes(keys[start+2]??"")) continue;
+    const matches=expected.filter((key,i)=>keys[start+i]===key).length;
+    if(matches<10 || keys[start+4]!=="course" || keys[start+5]!=="month") continue;
+    const result:Partial<Record<Field,number>>={};
+    // Only map individually verified columns; never guess an editable cell.
+    for(const [i,field] of columns.entries()){
+      const index=start+i+1;
+      if(fields[field].some(alias=>headerKey(alias)===keys[index])) result[field]=index;
+    }
+    return result;
+  }
+}
 export function parseMockSheet(sheetName:string, rows:string[][]) {
   const records:MockRecord[]=[];
   let mapping:Partial<Record<Field,number>>|undefined;
@@ -76,6 +95,8 @@ export function parseMockSheet(sheetName:string, rows:string[][]) {
       const matches=keys.map((key,i)=>fields[field].some(alias=>headerKey(alias)===key)?i:-1).filter(i=>i>=0);
       if(matches.length===1) next[field]=matches[0];
     }
+    const numberedHeader=sheet9Header(row);
+    if(numberedHeader){mapping={...next,...numberedHeader};headerRow=index+1;headerCount++;continue;}
     const explicitMock=keys.some(key=>/^(hr)?mock(interview)?(date|status|score|feedback|interviewer|id)$/.test(key));
     const outreach=next.course!==undefined&&next.month!==undefined&&next.callingStatus!==undefined&&(next.status!==undefined||next.date!==undefined);
     const mockTab=/mock/i.test(sheetName);
