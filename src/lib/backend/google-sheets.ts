@@ -1,3 +1,4 @@
+import { distinctExactRows, isStudentHeader, matchSheetHeader, normalizePhone, normalizeSheetText } from "@/lib/sheet-quality";
 import type { SessionUser } from "./auth";
 
 const SHEETS_SCOPES = ["https://www.googleapis.com/auth/spreadsheets"];
@@ -288,10 +289,10 @@ export async function testSheetsConnection(sheetOverride?: string | null) {
 }
 
 function rowsFromValues(values: unknown[][]): { headers: string[]; rows: SheetRow[] } {
-  const headers = (values[0] ?? []).map(String);
+  const headers = (values[0] ?? []).map(value => String(value ?? ""));
   const rows = values.slice(1).map((row, index) => ({
     rowNumber: index + 2,
-    values: Array.from({ length: headers.length || row.length }, (_, column) =>
+    values: Array.from({ length: Math.max(headers.length, row.length) }, (_, column) =>
       String(row[column] ?? ""),
     ),
   }));
@@ -305,7 +306,7 @@ export async function readSheetRows(
   return withFriendlyError(async () => {
     const { sheets, spreadsheetId, sheetName: name } = await getSheetsClient(sheetOverride);
     const range =
-      limit === null ? "A:Z" : `A1:Z${Math.min(Math.max(Math.trunc(limit), 1), 500) + 1}`;
+      limit === null ? "A:ZZ" : `A1:Z${Math.min(Math.max(Math.trunc(limit), 1), 500) + 1}`;
     const response = await sheets.spreadsheets.values.get({
       spreadsheetId,
       range: a1SheetRange(name, range),
@@ -321,7 +322,7 @@ async function readSheetTables(
 ): Promise<Array<{ headers: string[]; rows: SheetRow[] }>> {
   if (sheetNames.length === 0) return [];
   const { sheets, spreadsheetId } = await getSheetsClient();
-  const range = limit === null ? "A:Z" : `A1:Z${Math.min(Math.max(Math.trunc(limit), 1), 500) + 1}`;
+  const range = limit === null ? "A:ZZ" : `A1:Z${Math.min(Math.max(Math.trunc(limit), 1), 500) + 1}`;
   const response = await sheets.spreadsheets.values.batchGet({
     spreadsheetId,
     ranges: sheetNames.map((name) => a1SheetRange(name, range)),
@@ -388,7 +389,7 @@ export async function getApplicationRow(
   sheetOverride?: string | null,
 ): Promise<ApplicationRowIdentity | null> {
   const sheetName = sheetOverride?.trim() || (await discoverPipelineSheets()).names.applications;
-  const data = await readSheetRows(Math.max(rowNumber, 2), sheetName);
+  const data = await readSheetRows(null, sheetName);
   const row = data.rows.find((entry) => entry.rowNumber === rowNumber);
   if (!row) return null;
   const isApplicationTab =
@@ -603,7 +604,7 @@ export type PipelineOverview = {
 };
 
 function normalizeHeader(value: string): string {
-  return value.trim().toLowerCase().replace(/\s+/g, " ");
+  return normalizeSheetText(value);
 }
 
 export function isCandidatePipelineHeaders(headers: string[]): boolean {
@@ -649,11 +650,7 @@ function candidateTableFromIntake(
 }
 
 function findHeaderIndex(headers: string[], label: string): number {
-  const wanted = normalizeHeader(label);
-  const exact = headers.findIndex((header) => normalizeHeader(header) === wanted);
-  return exact >= 0
-    ? exact
-    : headers.findIndex((header) => normalizeHeader(header).includes(wanted));
+  return matchSheetHeader(headers, label);
 }
 
 function cell(row: SheetRow, index: number): string {
@@ -671,16 +668,19 @@ type IdIndex<T> = {
 
 function buildIdIndex<T>(entries: Array<{ id: string; value: T }>): IdIndex<T> {
   const exact = new Map<string, T>();
+  const ambiguous = new Set<string>();
   const folded = new Map<string, string[]>();
   for (const entry of entries) {
     const id = entry.id.trim();
     if (!id) continue;
+    if (exact.has(id)) ambiguous.add(id);
     exact.set(id, entry.value);
     const foldedId = rowKey(id);
     const ids = folded.get(foldedId) ?? [];
     if (!ids.includes(id)) ids.push(id);
     folded.set(foldedId, ids);
   }
+  for (const id of ambiguous) exact.delete(id);
   return { exact, folded };
 }
 
@@ -947,7 +947,12 @@ export async function getPipelineOverview(
     const applicationsByCompany = new Map<string, CandidateApplication[]>();
     const applications: CandidateApplication[] = [];
     const applicationPairs = new Set<string>();
+    const seenApplicationRows = new Set<string>();
     for (const row of applicationTable.rows) {
+      if (!row.values.some(value => value.trim())) continue;
+      const fingerprint = JSON.stringify(row.values.map(normalizeSheetText));
+      if (seenApplicationRows.has(fingerprint)) continue;
+      seenApplicationRows.add(fingerprint);
       const candidateId = cell(row, appIdx.candidateId);
       const companyId = cell(row, appIdx.companyId);
       const appId = cell(row, appIdx.appId);
@@ -1044,7 +1049,7 @@ export async function getPipelineOverview(
       applicationPairs.add(pair);
     }
 
-    const candidates: CandidateDetail[] = normalizedCandidateTable.rows
+    const candidates: CandidateDetail[] = distinctExactRows(normalizedCandidateTable.rows, row => row.values)
       .map((row) => {
         const candidateId = cell(row, idx.candidateId);
         const candidateName = cell(row, idx.candidateName);
@@ -1084,7 +1089,7 @@ export async function getPipelineOverview(
       })
       .filter((candidate) => Boolean(candidate.candidateId || candidate.name));
 
-    const companies: CompanySummary[] = companyTable.rows
+    const companies: CompanySummary[] = distinctExactRows(companyTable.rows, row => row.values)
       .map((row) => {
         const companyId = cell(row, companyIdx.companyId);
         const companyName = cell(row, companyIdx.companyName);
@@ -1168,6 +1173,9 @@ export function customerRecordsFromTable(
   sheetName: string,
   table: { headers: string[]; rows: SheetRow[] },
 ): CustomerRecord[] {
+  const source = [{ rowNumber: 1, values: table.headers }, ...table.rows];
+  const header = source.find(row => isStudentHeader(row.values));
+  if (header) table = { headers: header.values, rows: source.filter(row => row.rowNumber > header.rowNumber && !isStudentHeader(row.values)) };
   const firstHeader = (labels: string[]): number => {
     for (const label of labels) {
       const index = findHeaderIndex(table.headers, label);
@@ -1191,7 +1199,7 @@ export function customerRecordsFromTable(
     month: firstHeader(["Month", "Batch Month", "Intake Month", "Joining Month"]),
   };
   // Intake tabs without labels use their first row as data in this fixed order.
-  const hasHeader = Object.values(found).some((index) => index >= 0);
+  const hasHeader = Boolean(header) || Object.values(found).filter((index) => index >= 0).length >= 2;
   const idx = hasHeader ? found : { name: 0, email: 1, phone: 2, course: 3, month: 4 };
   const rows = hasHeader
     ? table.rows
@@ -1217,15 +1225,18 @@ export async function getCustomerRecords(): Promise<CustomerOverview> {
     const sheetNames = [...new Set([...CUSTOMER_TABS, discovery.names.students])].filter((name) =>
       available.has(name),
     );
-    const tables = await Promise.all(sheetNames.map((name) => safeReadRows(name, null)));
+    const tables = await readSheetTables(sheetNames, null);
 
-    const students = sheetNames.flatMap((sheetName, tabIndex) =>
+    const rawStudents = sheetNames.flatMap((sheetName, tabIndex) =>
       customerRecordsFromTable(
         sheetName,
         tables[tabIndex] ?? { headers: [] as string[], rows: [] as SheetRow[] },
       ),
     );
 
+    const students = distinctExactRows(rawStudents, student => [
+      student.name, student.email, normalizePhone(student.phone) || student.phone, student.course, student.month,
+    ]);
     return {
       spreadsheetId: discovery.spreadsheetId,
       spreadsheetTitle: discovery.spreadsheetTitle,
@@ -1450,7 +1461,7 @@ async function candidatePipelineSheetName(): Promise<string> {
 export async function getCandidateRowById(candidateId: string) {
   return withFriendlyError(async () => {
     const sheetName = await candidatePipelineSheetName();
-    const table = await readSheetRows(500, sheetName);
+    const table = await readSheetRows(null, sheetName);
     const idIndex = findHeaderIndex(table.headers, "Candidate ID");
     const nameIndex = findHeaderIndex(table.headers, "Name");
     const wanted = rowKey(candidateId);
@@ -1500,7 +1511,7 @@ export async function updateCandidateSharedWith(
     const { sheets, spreadsheetId } = await getSheetsClient(sheetName);
     const tableResponse = await sheets.spreadsheets.values.get({
       spreadsheetId,
-      range: a1SheetRange(sheetName, "A1:ZZ500"),
+      range: a1SheetRange(sheetName, "A:ZZ"),
     });
     const allRows = (tableResponse.data.values ?? []).map((row) => row.map(String));
     const headers = allRows[0] ?? [];
@@ -1701,7 +1712,7 @@ export async function updateCompanySharedWith(
     const { sheets, spreadsheetId } = await getSheetsClient(sheetName);
     const tableResponse = await sheets.spreadsheets.values.get({
       spreadsheetId,
-      range: a1SheetRange(sheetName, "A1:ZZ500"),
+      range: a1SheetRange(sheetName, "A:ZZ"),
     });
     const allRows = (tableResponse.data.values ?? []).map((row) => row.map(String));
     const headers = allRows[0] ?? [];
@@ -1851,3 +1862,23 @@ export async function appendCompanyShareLog(entry: CompanyShareLogEntry) {
 }
 
 export type SheetsContext = { user?: SessionUser; userId?: string };
+
+export async function readMockInterviewWorkbook(selectedSheet?: string) {
+  return withFriendlyError(async () => {
+    const { sheets, spreadsheetId } = await getSheetsClient();
+    const metadata = await sheets.spreadsheets.get({ spreadsheetId, fields: "sheets(properties(title,sheetType,gridProperties(columnCount)),basicFilter,filterViews(filterViewId,title,range,criteria,filterSpecs))" });
+    const available = (metadata.data.sheets ?? []).filter(tab => tab.properties?.sheetType === "GRID" && tab.properties.title);
+    const tabs = selectedSheet ? available.filter(tab => tab.properties?.title === selectedSheet) : available;
+    if (selectedSheet && !tabs.length) throw new Error("Selected worksheet no longer exists. Refresh the sheet list.");
+    const results = [];
+    for (let start=0; start<tabs.length; start+=5) {
+      const batch=tabs.slice(start,start+5);
+      const response=await sheets.spreadsheets.values.batchGet({spreadsheetId, ranges:batch.map(tab=>a1SheetRange(tab.properties!.title!, "A:"+columnLetter(Math.max(0,(tab.properties?.gridProperties?.columnCount ?? 26)-1)))), valueRenderOption:"FORMATTED_VALUE"});
+      if(response.data.valueRanges?.length!==batch.length) throw new Error("Incomplete spreadsheet response");
+      for(const [index,tab] of batch.entries()) {
+        results.push({sheetName:tab.properties!.title!, rows:(response.data.valueRanges?.[index]?.values ?? []).map(row=>row.map(value=>String(value??""))), basicFilter:Boolean(tab.basicFilter), filterViews:(tab.filterViews??[]).map(view=>({title:view.title??"Unnamed filter",id:view.filterViewId??null}))});
+      }
+    }
+    return results;
+  });
+}

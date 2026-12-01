@@ -1,3 +1,4 @@
+import { AdminMockInterviews } from "@/components/app/AdminMockInterviews";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { getAdminDashboard } from "@/lib/backend/admin";
@@ -61,6 +62,7 @@ function AdminDashboard() {
         <Stat label="EOD submitted" value={stats.eodSubmitted} />
         <Stat label="EOD not submitted" value={stats.eodNotSubmitted} />
       </div>
+      <AdminMockInterviews />
       <Card className="border-slate-200 shadow-none">
         <CardHeader>
           <CardTitle className="text-base">Team overview</CardTitle>
