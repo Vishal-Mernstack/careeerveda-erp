@@ -17,7 +17,15 @@
     "test:sheets-access": "node scripts/test-sheets-access.mjs",
     "test:sharing": "node scripts/test-candidate-sharing.mjs",
     "check:security": "npm audit --audit-level=high",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check:install": "node scripts/check-local-install.mjs",
+    "predev": "npm run check:install",
+    "prebuild": "npm run check:install",
+    "prebuild:dev": "npm run check:install",
+    "pretest": "npm run check:install",
+    "pretest:watch": "npm run check:install",
+    "pretypecheck": "npm run check:install",
+    "verify": "npm run check:install && npm audit --audit-level=low && npm test && npm run build && npm run typecheck"
   },
   "overrides": {
     "rolldown": "1.2.1",
