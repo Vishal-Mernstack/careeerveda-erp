@@ -48,3 +48,28 @@ export const updateMongoMockField=createServerFn({method:"POST"}).middleware([re
  await logActivity({actorId:profile.id,action:"mock_mongo_edit",entityType:"mock_interviews",entityId:doc._id,details:{field:data.field}});
  return {ok:true};
 }));
+
+const editableFields=["name","phone","email","course","month","callingDate","message","callingStatus","callingRemark","date","timeSlot","status","cancellationReason","feedback","cvReceived"] as const;
+export const updateMongoMockRecord=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(z.object({
+ recordId:z.string().regex(/^Sheet9:[1-9][0-9]{0,8}$/),version:z.number().int().positive(),
+ changes:z.array(z.object({field:z.enum(editableFields),value:z.string().max(2000)})).min(1).max(15)
+})).handler(withSecurity(async ({context,data}:{context:Context;data:{recordId:string;version:number;changes:{field:typeof editableFields[number];value:string}[]}})=>{
+ const profile=await requireSessionProfile(context);assertAdmin(profile);
+ const col=await collection();
+ const doc=await col.findOne({_id:data.recordId,version:data.version});
+ if(!doc)throw new AppError("Record changed; refresh and reopen the editor",409);
+ const cells=[...doc.cells];
+ const seen=new Set<string>();
+ for(const change of data.changes){
+   if(seen.has(change.field))throw new AppError("Duplicate field",400);
+   seen.add(change.field);
+   const index=resolveMockColumn(headers,change.field);
+   if(index<1)throw new AppError("Invalid editable column",400);
+   cells[index]=/^(na|n\/a)$/i.test(change.value.trim())?"":change.value.trim();
+ }
+ if(!parseMockSheet(dataset,[headers,cells]).records.length)throw new AppError("Keep at least one candidate identity field",400);
+ const result=await col.updateOne({_id:doc._id,version:doc.version},{$set:{cells,updatedAt:new Date(),updatedBy:profile.id},$inc:{version:1}});
+ if(!result.matchedCount)throw new AppError("Record changed; refresh and reopen the editor",409);
+ await logActivity({actorId:profile.id,action:"mock_mongo_edit",entityType:"mock_interviews",entityId:doc._id,details:{fields:[...seen]}});
+ return {ok:true};
+}));
