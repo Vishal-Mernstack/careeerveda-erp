@@ -4,6 +4,7 @@ import { requireAuth, requireSessionProfile, type SessionUser } from "./auth";
 import { assertAdmin } from "./guards";
 import { AppError, withSecurity } from "./security";
 import { getCustomerRecords, discoverPipelineSheets, readSheetRows, HR_INTERVIEWS_TAB } from "./google-sheets";
+import { StudentSourceError } from "@/lib/student-source";
 import { findStudentCompanyApplications } from "./company-applications";
 import { getCollection } from "./mongo";
 import { parseMockSheet, SHEET9_HEADERS, detectMockColumns, isMissingMockValue } from "@/lib/mock-sheet";
@@ -111,7 +112,7 @@ export const getStudentProfile=createServerFn({method:"GET"}).middleware([requir
  const profile=await requireSessionProfile(context);
  // The current getCustomers endpoint is admin-only. Do not extend data access.
  assertAdmin(profile);
- const overview=await getCustomerRecords();
+ const overview=await getCustomerRecords().catch(error=>{if(error instanceof StudentSourceError)throw new AppError(error.message,422);throw error;});
  const student=overview.students.find(r=>r.sheetName===data.sheetName&&r.rowNumber===data.rowNumber);
  if(!student||!sameStudentSelection(student,data))throw new AppError("Student record changed. Refresh the Students list and select the student again.",409);
  const [mongo,sheets,companyApplications]=await Promise.allSettled([mockDetails(student),sheetDetails(student),findStudentCompanyApplications(student)]);
