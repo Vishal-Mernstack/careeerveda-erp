@@ -10,7 +10,7 @@ import {
 } from "@/lib/hr-interviews";
 import { logActivity } from "./activity";
 import { requireAuth, requireSessionProfile, type SessionUser } from "./auth";
-import { assertHrInterviewsAccess } from "./guards";
+import { assertAdmin } from "./guards";
 import {
   appendSheetRow,
   ensureHrInterviewsTab,
@@ -50,7 +50,7 @@ export const getHrInterviewView = createServerFn({ method: "GET" })
   .handler(
     withSecurity(async ({ context }: { context: HrContext }): Promise<HrInterviewView> => {
       const profile = await requireSessionProfile(context);
-      assertHrInterviewsAccess(profile);
+      assertAdmin(profile);
       const sheetName = await ensureHrInterviewsTab();
       const table = await readSheetRows(null, sheetName);
       const interviews = parseHrInterviewRows(table.headers, table.rows);
@@ -89,7 +89,7 @@ export const appendHrInterview = createServerFn({ method: "POST" })
         };
       }) => {
         const profile = await requireSessionProfile(context);
-        assertHrInterviewsAccess(profile);
+        assertAdmin(profile);
         const sheetName = await ensureHrInterviewsTab();
         const interviewId = randomUUID().slice(0, 12);
         const now = new Date().toISOString();
@@ -154,7 +154,7 @@ export const updateHrInterview = createServerFn({ method: "POST" })
         };
       }) => {
         const profile = await requireSessionProfile(context);
-        assertHrInterviewsAccess(profile);
+        assertAdmin(profile);
         const sheetName = await ensureHrInterviewsTab();
         const table = await readSheetRows(null, sheetName);
         const current = table.rows.find((row) => row.rowNumber === data.rowNumber);
