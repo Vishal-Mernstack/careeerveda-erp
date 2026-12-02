@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { importMongoMockRows, listMongoMockRows, listSharedMockCandidates, updateMongoMockField, updateMongoMockRecord, assignMongoMockCandidate } from "@/lib/backend/mock-mongo";
 import { listMockSheetRecipients } from "@/lib/backend/mock-access";
-import { MOCK_OUTCOMES, type MockAssignment } from "@/lib/mock-workflow";
+import { MOCK_OUTCOMES, canEditMockField, type MockAssignment } from "@/lib/mock-workflow";
 import { SHEET9_HEADERS } from "@/lib/mock-sheet";
 import { displayMockValue, type MockRecord, type MockField } from "@/lib/mock-sheet";
 import { prepareMockImport, decodeMockImport, mockImportBatches } from "@/lib/mock-import";
@@ -58,6 +58,7 @@ export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"can
   },onSuccess:async()=>{setAssignment(null);await qc.invalidateQueries({queryKey:["admin-mock-interviews"]});}});
   function fieldAllowed(r:StoredRecord,field:MockField,status=r.status){
     if(r.recordAccess!=="admin"&&r.recordAccess!=="edit")return false;
+    if(!canEditMockField(profile,r.assignments,field))return false;
     if(profile.role==="admin")return true;
     if(!["status","cancellationReason","feedback","cvReceived"].includes(field))return true;
     if(!r.assignments.some(a=>a.userId===profile.id&&a.department===profile.department))return false;
