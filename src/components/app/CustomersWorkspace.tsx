@@ -53,7 +53,8 @@ export function CustomersWorkspace() {
     staleTime: 0,
     refetchOnMount: "always",
     refetchOnWindowFocus: true,
-    refetchInterval: 15_000,
+    retry: false,
+    refetchInterval: query => query.state.error ? false : 15_000,
   });
 
   const [search, setSearch] = useState("");
@@ -134,7 +135,7 @@ export function CustomersWorkspace() {
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Student records" value={students.length} hint="All populated identity rows from Sheet7" />
+        <Stat label="Student records" value={studentsQ.error?"Unavailable":studentsQ.isLoading?"Loading":students.length} hint="Live Sheet7 student records" />
         <Stat label="Courses" value={courses.length} hint="Distinct courses" />
         <Stat label="Months" value={months.length} hint="Distinct intake months" />
         <Stat label="Top course" value={topCourse} hint="Most students enrolled" />
@@ -144,7 +145,7 @@ export function CustomersWorkspace() {
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
           <div><CardTitle className="text-base">Student directory</CardTitle><p className="mt-1 text-xs text-muted-foreground">Search a student by name, phone or email and open their Student 360 profile to check company interview alignment and mock feedback.</p></div>
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-            Showing {filtered.length} of {students.length}
+            {studentsQ.error?"Source unavailable":`Showing ${filtered.length} of ${students.length}`}
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -217,7 +218,7 @@ export function CustomersWorkspace() {
           ) : null}
           {studentsQ.error ? (
             <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-              {(studentsQ.error as Error).message}
+              <p className="font-semibold">Unable to read Sheet7</p><p>{(studentsQ.error as Error).message}</p><p className="mt-2 text-xs">Check the actual Sheet7 tab and its headings in the connected workbook. Automatic polling is paused after an error. Click Refresh after correcting the source.</p>
             </div>
           ) : null}
           {!studentsQ.isLoading && !studentsQ.error && students.length === 0 ? (
