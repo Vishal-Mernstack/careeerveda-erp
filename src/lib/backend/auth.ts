@@ -41,6 +41,7 @@ export type UserDoc = {
   passwordHash: string;
   authVersion?: string;
   __seedTag?: string;
+  requiresPasswordReset?: boolean;
   fullName: string;
   department: Department | null;
   role: AppRole;
@@ -57,7 +58,7 @@ function secret() {
 }
 
 function demoModeEnabled(){return false;}
-function needsCredentialRotation(doc:UserDoc){return !doc.authVersion&&(Boolean(doc.__seedTag)||/@simplesystem\.local$/i.test(doc.email));}
+function needsCredentialRotation(doc:UserDoc){return doc.requiresPasswordReset===true||(!doc.authVersion&&(Boolean(doc.__seedTag)||/@simplesystem\.local$/i.test(doc.email)));}
 function toSessionUser(doc: UserDoc): SessionUser {
   return {
     id: String(doc._id),
@@ -149,9 +150,9 @@ function migrateLegacyDepartments() {
 
 async function currentUser() {
   assertProductionSafeConfig();
-  await migrateLegacyDepartments();
   const session=await userIdFromCookie();
   if(!session)return null;
+  await migrateLegacyDepartments();
   const user=await getUserById(session.id);
   if(!user||user.active===false||needsCredentialRotation(user)||(user.authVersion??"initial-v2")!==session.authVersion)return null;
   return user;
