@@ -37,7 +37,7 @@ function mapping(headers:string[]){
  for(const field of companyFields){
   const matches=keys.map((k,i)=>aliases[field].some(a=>headerKey(a)===k)?i:-1).filter(i=>i>=0);
   if(matches.length>1)return null;
-  if(matches.length===1)result[field]=matches[0];
+  if(matches.length===1)result[field]=matches[0]!;
  }
  return result.company!==undefined&&result.name!==undefined&&(result.email!==undefined||result.phone!==undefined)?result:null;
 }
