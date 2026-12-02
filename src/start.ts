@@ -1,7 +1,9 @@
 import { createStart, createCsrfMiddleware, createMiddleware } from "@tanstack/react-start";
 
 import { renderErrorPage } from "./lib/error-page";
-import { AppError, assertActualBodySize, assertSameOrigin } from "./lib/backend/security";
+import { setResponseHeader } from "@tanstack/react-start/server";
+import { buildNonceCsp } from "./lib/csp";
+import { AppError, assertActualBodySize, assertSameOrigin,isProduction } from "./lib/backend/security";
 
 const errorMiddleware = createMiddleware().server(async ({ next }) => {
   try {
@@ -27,10 +29,19 @@ const requestGuardMiddleware = createMiddleware().server(async ({ next, request 
   return next();
 });
 
+// The nonce is created once for each server request, never accepted from a header.
+const cspMiddleware=createMiddleware().server(async({next})=>{
+ if(!isProduction())return next({context:{cspNonce:null as string|null}});
+ const {randomBytes}=await import("node:crypto");
+ const nonce=randomBytes(16).toString("base64");
+ const reportOnly=process.env["CSP_MODE"]==="report-only";
+ setResponseHeader(reportOnly?"Content-Security-Policy-Report-Only":"Content-Security-Policy",buildNonceCsp(nonce));
+ return next({context:{cspNonce:nonce as string|null}});
+});
 const csrfMiddleware = createCsrfMiddleware({
   filter: (ctx) => ctx.handlerType === "serverFn",
 });
 
 export const startInstance = createStart(() => ({
-  requestMiddleware: [errorMiddleware, requestGuardMiddleware, csrfMiddleware],
+  requestMiddleware: [errorMiddleware, requestGuardMiddleware, cspMiddleware, csrfMiddleware],
 }));
