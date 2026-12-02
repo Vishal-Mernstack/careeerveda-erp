@@ -29,7 +29,7 @@ export function CompanyApplications(){
   if(batch.length)batches.push(batch);
   for(const rows of batches){const result=await importCompanyApplications({data:{rows}});processed+=rows.length;inserted+=result.inserted;existing+=result.existing;setProgress({processed,inserted,existing});}
   return {inserted,existing};
- },onSettled:async()=>{await Promise.all([qc.invalidateQueries({queryKey:["company-applications"]}),qc.invalidateQueries({queryKey:["student-profile"]})]);},onSuccess:()=>{setPage(0);}});
+ },onSettled:async()=>{await Promise.all([qc.invalidateQueries({queryKey:["company-applications"]}),qc.invalidateQueries({queryKey:["student-profile"]})]);},onSuccess:()=>{setCompany("");setSearch("");setPage(0);setDetail(null);setInput("");setFilename("");}});
  const clear=()=>{setInput("");setFilename("");setFileError("");setProgress({processed:0,inserted:0,existing:0});ingest.reset();};
  if(profile.role!=="admin")return <p>Admin access required.</p>;
  const directory=companies.error?[]:companies.data??[],rows=records.error?[]:records.data?.rows??[],total=records.error?0:records.data?.total??0;
@@ -53,7 +53,7 @@ export function CompanyApplications(){
    <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm">{selectedCompany?.name||"All companies"} · {total} matching submissions</p><Button size="sm" variant="outline" onClick={()=>{void companies.refetch();void records.refetch();}}>Refresh</Button></div>
    {(companies.error||records.error)&&<p role="alert" className="text-sm text-red-700">{(companies.error||records.error)?.message}</p>}
    {records.isFetching&&<p className="text-xs text-muted-foreground">Loading applications…</p>}
-   {!records.isFetching&&!records.error&&!rows.length&&<p className="rounded-lg border p-4 text-sm text-muted-foreground">No matching applications. Upload your company CSV to begin.</p>}
+   {!records.isFetching&&!records.error&&!rows.length&&<p className="rounded-lg border p-4 text-sm text-muted-foreground">{company||search?"No matching applications. Clear the company or search filter.":"No company application submissions saved yet. Upload a company CSV and click Import into MongoDB."}</p>}
    <div className="overflow-x-auto rounded-lg border"><table className="w-full min-w-[850px] text-left text-sm"><thead className="bg-muted/30"><tr>{["Company","Candidate","Email / phone","LMS ID","Interview status","Submitted","Feedback","Details"].map(h=><th key={h} className="p-3 text-xs">{h}</th>)}</tr></thead><tbody>{rows.map(r=><tr key={r.id} className="border-t align-top"><td className="p-3">{r.company}</td><td className="p-3 font-medium">{r.applicant.name}</td><td className="p-3 text-xs">{r.applicant.email||"NA"}<br/>{r.applicant.phone||"NA"}</td><td className="p-3">{r.applicant.registrationNumber||"NA"}</td><td className="p-3"><Badge variant="outline">{r.status||"Not recorded"}</Badge></td><td className="p-3">{r.timestamp||"NA"}</td><td className="max-w-56 p-3"><p className="line-clamp-2 whitespace-pre-wrap">{r.feedback||"NA"}</p></td><td className="p-3"><Button size="sm" variant="outline" onClick={()=>setDetail(r)}>View</Button></td></tr>)}</tbody></table></div>
    <div className="flex justify-between items-center"><Button variant="outline" size="sm" disabled={page===0} onClick={()=>setPage(p=>p-1)}>Previous</Button><p className="text-xs">Page {page+1} of {Math.max(1,Math.ceil(total/LIMIT))}</p><Button variant="outline" size="sm" disabled={(page+1)*LIMIT>=total} onClick={()=>setPage(p=>p+1)}>Next</Button></div>
   </CardContent></Card>
