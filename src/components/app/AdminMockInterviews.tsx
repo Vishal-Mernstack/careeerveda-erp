@@ -4,7 +4,7 @@ import { MockSheetSharing } from "@/components/app/MockSheetSharing";
 import { CalendarDays, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Database, FileUp, Filter, Pencil, RefreshCw, Search, Users, AlertCircle } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { importMongoMockRows, listMongoMockRows, updateMongoMockField, updateMongoMockRecord, assignMongoMockCandidate } from "@/lib/backend/mock-mongo";
+import { importMongoMockRows, listMongoMockRows, listSharedMockCandidates, updateMongoMockField, updateMongoMockRecord, assignMongoMockCandidate } from "@/lib/backend/mock-mongo";
 import { listMockSheetRecipients } from "@/lib/backend/mock-access";
 import { MOCK_OUTCOMES, type MockAssignment } from "@/lib/mock-workflow";
 import { SHEET9_HEADERS } from "@/lib/mock-sheet";
@@ -13,7 +13,7 @@ import { normalizeSheetText } from "@/lib/sheet-quality";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-type StoredRecord=MockRecord & {recordId:string;version:number;assignments:MockAssignment[]};
+type StoredRecord=MockRecord & {recordId:string;version:number;assignments:MockAssignment[];recordAccess:"admin"|"edit"|"view"|"none"};
 const EMPTY_DATE_RANGES={callingFrom:"",callingTo:"",interviewFrom:"",interviewTo:""};
 function isCalendarDate(value:string){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
@@ -54,24 +54,26 @@ function parseImport(text:string):string[][] {
   const seen=new Set<string>();
   return rows.map((r,i)=>{if(r.slice(16).some(v=>v.trim()))throw new Error("Unexpected populated columns at row "+(i+2));const cells=Array.from({length:16},(_,j)=>(r[j]??"").trim());const serial=cells[0]!;if(!/^[1-9][0-9]{0,8}$/.test(serial)||seen.has(serial)||!(cells[1]||cells[2]||cells[3])||cells.some(v=>v.length>2000))throw new Error("Invalid data or duplicate serial at row "+(i+2));seen.add(serial);return cells;});
 }
-export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"candidates"}={}){
+export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"candidates"|"shared"}={}){
   const qc=useQueryClient();
   const profile=useSessionProfile();
-  const isAdmin=profile.role==="admin";
+  const isAdmin=profile.role==="admin"&&mode!=="shared";
   const [assignment,setAssignment]=useState<StoredRecord|null>(null);
   const [selectedRecipients,setSelectedRecipients]=useState<string[]>([]);
+  const [recipientPermissions,setRecipientPermissions]=useState<Record<string,"view"|"edit">>({});
   const [assignmentMessage,setAssignmentMessage]=useState("");
   const [recipientSearch,setRecipientSearch]=useState("");
   const [assignedOnly,setAssignedOnly]=useState(false);
   const [ownerFilter,setOwnerFilter]=useState("");
-  const [view,setView]=useState<"directory"|"sheet">(mode==="candidates"?"directory":"sheet");
+  const [view,setView]=useState<"directory"|"sheet">(mode==="interviews"?"sheet":"directory");
   const recipients=useQuery({queryKey:["mock-sheet-recipients",profile.id],queryFn:()=>listMockSheetRecipients(),enabled:isAdmin&&Boolean(assignment)});
   const assign=useMutation({mutationFn:()=>{
     if(!assignment)throw new Error("Select a candidate");
-    return assignMongoMockCandidate({data:{recordId:assignment.recordId,version:assignment.version,userIds:selectedRecipients,message:assignmentMessage}});
+    return assignMongoMockCandidate({data:{recordId:assignment.recordId,version:assignment.version,recipients:selectedRecipients.map(userId=>({userId,permission:recipientPermissions[userId]??"view"})),message:assignmentMessage}});
   },onSuccess:async()=>{setAssignment(null);await qc.invalidateQueries({queryKey:["admin-mock-interviews"]});}});
   function fieldAllowed(r:StoredRecord,field:MockField,status=r.status){
-    if(isAdmin)return true;
+    if(r.recordAccess!=="admin"&&r.recordAccess!=="edit")return false;
+    if(profile.role==="admin")return true;
     if(!["status","cancellationReason","feedback","cvReceived"].includes(field))return true;
     if(!r.assignments.some(a=>a.userId===profile.id&&a.department===profile.department))return false;
     if(field==="status")return profile.department==="HR"||profile.department==="Backend";
@@ -114,14 +116,15 @@ export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"can
     for(let i=0;i<rows.length;i+=5){const result=await importMongoMockRows({data:{rows:rows.slice(i,i+5)}});inserted+=result.inserted;existing+=result.existing;}
     return {inserted,existing};
   },onSettled:async()=>{await qc.invalidateQueries({queryKey:["admin-mock-interviews"]});},onSuccess:()=>setImportText("")});
-  const q=useQuery({queryKey:["admin-mock-interviews","mongodb",profile.id],queryFn:()=>listMongoMockRows(),refetchInterval:15000,staleTime:0,refetchOnMount:"always"});
+  const q=useQuery({queryKey:["admin-mock-interviews","mongodb",profile.id,mode==="shared"?"shared":"full"],queryFn:()=>mode==="shared"?listSharedMockCandidates():listMongoMockRows(),refetchInterval:15000,staleTime:0,refetchOnMount:"always"});
   const [search,setSearch]=useState("");
   const [filters,setFilters]=useState({interviewState:"",callingStatus:"",whatsappStatus:"",course:"",month:"",interviewer:"",callingDate:"",date:"",timeSlot:"",attempt:""});
   const [dateRanges,setDateRanges]=useState(EMPTY_DATE_RANGES);
   const [page,setPage]=useState(0);
-  const canEdit=!q.error&&(q.data?.access==="admin"||q.data?.access==="edit");
-  useEffect(()=>{if(!canEdit){setEditing(null);setRowEdit(null);}},[canEdit]);
   const records=q.error?[]:q.data?.records??[];
+  const canEditRecord=(r:StoredRecord)=>!q.error&&(r.recordAccess==="admin"||r.recordAccess==="edit");
+  const canEdit=records.some(canEditRecord);
+  useEffect(()=>{if(editing&&!records.some(r=>r.recordId===editing.record.recordId&&canEditRecord(r)))setEditing(null);if(rowEdit&&!records.some(r=>r.recordId===rowEdit.record.recordId&&canEditRecord(r)))setRowEdit(null);},[q.data,q.error,editing,rowEdit]);
   const invalidDateRange=Boolean((dateRanges.callingFrom&&dateRanges.callingTo&&dateRanges.callingFrom>dateRanges.callingTo)||(dateRanges.interviewFrom&&dateRanges.interviewTo&&dateRanges.interviewFrom>dateRanges.interviewTo));
   const owners=[...new Map(records.flatMap(r=>r.assignments.map(a=>[a.userId,a] as const))).values()].sort((a,b)=>a.name.localeCompare(b.name));
   const assignedCount=records.filter(r=>r.assignments.length>0).length;
@@ -133,16 +136,16 @@ export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"can
   const busy=save.isPending||rowSave.isPending;
   const activeFilters=Object.values(filters).filter(Boolean).length+Number(missingOnly)+Number(assignedOnly)+Number(Boolean(ownerFilter))+Number(Boolean(dateRanges.callingFrom||dateRanges.callingTo))+Number(Boolean(dateRanges.interviewFrom||dateRanges.interviewTo));
   const resetFilters=()=>{setFilters({interviewState:"",callingStatus:"",whatsappStatus:"",course:"",month:"",interviewer:"",callingDate:"",date:"",timeSlot:"",attempt:""});setSearch("");setMissingOnly(false);setAssignedOnly(false);setOwnerFilter("");setDateRanges(EMPTY_DATE_RANGES);setPage(0);};
-  const openRecord=(r:StoredRecord)=>{if(!canEdit)return;setEditing(null);save.reset();rowSave.reset();setRowEdit({record:r,values:Object.fromEntries(fields.map(([field])=>[field,r[field]]))});};
+  const openRecord=(r:StoredRecord)=>{if(!canEditRecord(r))return;setEditing(null);save.reset();rowSave.reset();setRowEdit({record:r,values:Object.fromEntries(fields.map(([field])=>[field,r[field]]))});};
   const startAssignment=(r:StoredRecord)=>{
-    assign.reset();setAssignment(r);setSelectedRecipients(r.assignments.map(a=>a.userId));setAssignmentMessage("");setRecipientSearch("");
+    assign.reset();setAssignment(r);setSelectedRecipients(r.assignments.map(a=>a.userId));setRecipientPermissions(Object.fromEntries(r.assignments.map(a=>[a.userId,a.permission??"view"])));setAssignmentMessage("");setRecipientSearch("");
   };
   const actions=(r:StoredRecord)=><div className="flex flex-wrap items-center gap-1.5">
-    {canEdit&&<Button type="button" size="sm" variant="outline" disabled={busy||Boolean(editing)||Boolean(rowEdit)||Boolean(assignment)} onClick={()=>openRecord(r)} aria-label={"Edit full record "+(r.name||r.rowNumber-1)}><Pencil/> Edit</Button>}
-    {isAdmin&&<Button type="button" size="sm" variant="outline" disabled={busy||Boolean(editing)||Boolean(rowEdit)||Boolean(assignment)||assign.isPending} onClick={()=>startAssignment(r)}>Assign</Button>}
-    {!canEdit&&<span className="text-xs text-muted-foreground">Read only</span>}
+    {canEditRecord(r)&&<Button type="button" size="sm" variant="outline" disabled={busy||Boolean(editing)||Boolean(rowEdit)||Boolean(assignment)} onClick={()=>openRecord(r)} aria-label={"Edit full record "+(r.name||r.rowNumber-1)}><Pencil/> Edit</Button>}
+    {isAdmin&&<Button type="button" size="sm" variant="outline" disabled={busy||Boolean(editing)||Boolean(rowEdit)||Boolean(assignment)||assign.isPending} onClick={()=>startAssignment(r)}>Share candidate</Button>}
+    {!canEditRecord(r)&&<span className="text-xs text-muted-foreground">Viewer · Read only</span>}
   </div>;
-  const ownerLabels=(r:StoredRecord)=><div className="space-y-1.5">{r.assignments.length?r.assignments.map(a=><div key={a.userId} className="max-w-full space-y-1"><span className="inline-block rounded-md border bg-muted/40 px-2 py-1 text-xs" title={a.department+": "+a.name}>{a.department}: {a.name}{a.userId===profile.id?" (you)":""}</span>{a.message&&(isAdmin||a.userId===profile.id)&&<div className="whitespace-pre-wrap break-words rounded border-l-2 border-blue-400 bg-muted/30 px-2 py-1 text-xs"><span className="font-semibold">Instructions: </span>{a.message}</div>}</div>):<span className="text-xs text-muted-foreground">Unassigned</span>}</div>;
+  const ownerLabels=(r:StoredRecord)=><div className="space-y-1.5">{r.assignments.length?r.assignments.map(a=><div key={a.userId} className="max-w-full space-y-1"><span className="inline-block rounded-md border bg-muted/40 px-2 py-1 text-xs" title={(a.department??"Team")+": "+a.name}>{a.department??"Team"}: {a.name}{a.userId===profile.id?" (you)":""} · {a.permission==="edit"?"Editor":a.permission==="view"?"Viewer":"Legacy assignment"}</span>{a.message&&(isAdmin||a.userId===profile.id)&&<div className="whitespace-pre-wrap break-words rounded border-l-2 border-blue-400 bg-muted/30 px-2 py-1 text-xs"><span className="font-semibold">Instructions: </span>{a.message}</div>}</div>):<span className="text-xs text-muted-foreground">Unassigned</span>}</div>;
   const filterLabels:Record<keyof typeof filters,string>={interviewState:"Interview state",callingStatus:"Calling status",whatsappStatus:"WhatsApp status",course:"Course",month:"Intake month",interviewer:"Interviewer",callingDate:"Calling date",date:"Booked interview date",timeSlot:"Time slot",attempt:"Mock attempt"};
   const availableFilters=(Object.keys(filters) as (keyof typeof filters)[]).filter(key=>key==="callingDate"||key==="date"||key==="timeSlot"||records.some(r=>Boolean(r[key]))||Boolean(filters[key]));
   const pill=(value:string)=>{
@@ -165,9 +168,9 @@ export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"can
     <CardHeader className="gap-4 border-b p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-2"><CardTitle className="text-xl tracking-tight">{mode==="candidates"?"Candidate management":"Mock interview operations"}</CardTitle><span className="inline-flex items-center gap-1.5 rounded-full border bg-muted/50 px-2.5 py-1 text-xs text-muted-foreground"><Database className="size-3"/> MongoDB</span></div>
-          <p className="text-sm text-muted-foreground">{mode==="candidates"?"Search, assign and manage candidates. Switch to the spreadsheet to see every original field.":"Manage candidate outreach, interview bookings and feedback in one place."}</p>
-          <p className="text-xs text-muted-foreground">{q.data?"Last database read: "+new Date(q.data.generatedAt).toLocaleString():"Sheet9 · Imported records"}{q.data&&!q.error?" · "+(q.data.access==="admin"?"Owner":q.data.access==="edit"?"Editor":"Viewer"):""}{q.isFetching?" · Refreshing…":""}</p>
+          <div className="flex flex-wrap items-center gap-2"><CardTitle className="text-xl tracking-tight">{mode==="shared"?"Shared candidates":mode==="candidates"?"Candidate management":"Mock interview operations"}</CardTitle><span className="inline-flex items-center gap-1.5 rounded-full border bg-muted/50 px-2.5 py-1 text-xs text-muted-foreground"><Database className="size-3"/> MongoDB</span></div>
+          <p className="text-sm text-muted-foreground">{mode==="shared"?"Only candidates explicitly shared with you are shown. Your permission applies to each individual record.":mode==="candidates"?"Search, assign and manage candidates. Switch to the spreadsheet to see every original field.":"Manage candidate outreach, interview bookings and feedback in one place."}</p>
+          <p className="text-xs text-muted-foreground">{q.data?"Last database read: "+new Date(q.data.generatedAt).toLocaleString():"Sheet9 · Imported records"}{q.data&&!q.error?" · "+(mode==="shared"?"Individual access":q.data.access==="admin"?"Owner":q.data.access==="edit"?"Editor":"Viewer"):""}{q.isFetching?" · Refreshing…":""}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" onClick={()=>void q.refetch()} disabled={q.isFetching}><RefreshCw className={q.isFetching?"animate-spin":""}/> Refresh</Button>
@@ -217,10 +220,10 @@ export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"can
           {invalidDateRange&&<p role="alert" className="text-sm text-red-700">The From date must be on or before the To date.</p>}
           {showFilters&&<div className="space-y-3 rounded-xl border bg-muted/20 p-3"><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{availableFilters.filter(key=>key!=="callingDate"&&key!=="date").map(key=><label key={key} className="space-y-1 text-xs font-medium">{filterLabels[key]}<select className="block h-9 w-full rounded-md border bg-background px-2 text-sm font-normal" value={filters[key]} onChange={e=>{setFilters(prev=>({...prev,[key]:e.target.value}));setPage(0);}}><option value="">All</option>{[...new Map(records.map(r=>[normalizeSheetText(displayMockValue(r[key])),displayMockValue(r[key])])).entries()].sort((a,b)=>a[1].localeCompare(b[1])).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>)}</div><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={missingOnly} onChange={e=>{setMissingOnly(e.target.checked);setPage(0);}}/> Show only records with missing fields</label></div>}
         </div>
-        {assign.isSuccess&&<p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Candidate assignments saved. Selected employees can see their instructions in Assigned to me.</p>}
+        {assign.isSuccess&&<p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Candidate sharing saved. Recipients can open Shared With Me to view their candidates and instructions.</p>}
         {(save.isSuccess||rowSave.isSuccess)&&<p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Candidate changes saved to MongoDB.</p>}
         <div className="overflow-hidden rounded-xl border">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-4 py-3"><div><h3 className="text-sm font-semibold">{view==="sheet"?"Sheet9 · Candidate spreadsheet":"Candidate directory"}</h3><p className="text-xs text-muted-foreground">{filtered.length} of {records.length} records · {view==="sheet"?"16 original columns · Scroll horizontally":"Candidate details and assigned owners"}</p></div><div className="flex flex-wrap items-center gap-2"><div className="flex rounded-md border bg-background p-0.5"><Button type="button" size="sm" variant={view==="directory"?"default":"ghost"} disabled={Boolean(editing)||busy} onClick={()=>setView("directory")}>Directory</Button><Button type="button" size="sm" variant={view==="sheet"?"default":"ghost"} disabled={Boolean(editing)||busy} onClick={()=>setView("sheet")}>Spreadsheet</Button></div><label className="flex items-center gap-2 text-xs text-muted-foreground">Rows per page<select className="rounded border bg-background px-2 py-1 text-foreground" value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(0);}}>{[10,25,50,100,250,...(records.length>250&&records.length<=500?[records.length]:[])].map(n=><option key={n} value={n}>{n}</option>)}</select></label></div></div>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-4 py-3"><div><h3 className="text-sm font-semibold">{view==="sheet"?(mode==="shared"?"Shared candidate spreadsheet":"Sheet9 · Candidate spreadsheet"):mode==="shared"?"Shared candidate directory":"Candidate directory"}</h3><p className="text-xs text-muted-foreground">{filtered.length} of {records.length} records · {view==="sheet"?"16 original columns · Scroll horizontally":"Candidate details and assigned owners"}</p></div><div className="flex flex-wrap items-center gap-2"><div className="flex rounded-md border bg-background p-0.5"><Button type="button" size="sm" variant={view==="directory"?"default":"ghost"} disabled={Boolean(editing)||busy} onClick={()=>setView("directory")}>Directory</Button><Button type="button" size="sm" variant={view==="sheet"?"default":"ghost"} disabled={Boolean(editing)||busy} onClick={()=>setView("sheet")}>Spreadsheet</Button></div><label className="flex items-center gap-2 text-xs text-muted-foreground">Rows per page<select className="rounded border bg-background px-2 py-1 text-foreground" value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(0);}}>{[10,25,50,100,250,...(records.length>250&&records.length<=500?[records.length]:[])].map(n=><option key={n} value={n}>{n}</option>)}</select></label></div></div>
           {view==="sheet"?<><div className="flex min-h-11 flex-wrap items-center gap-2 border-b bg-background px-3 py-2 text-xs">
             <span className="inline-flex min-w-16 items-center justify-center rounded border bg-muted/30 px-2 py-1 font-mono">{editing?letters[fields.findIndex(([key])=>key===editing.field)+1]+editing.record.rowNumber:"A1"}</span>
             <span className="font-semibold italic text-muted-foreground">fx</span>
@@ -248,37 +251,34 @@ export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"can
               <div className="min-w-0 space-y-2"><p className="text-xs font-medium text-muted-foreground">Assigned owners</p>{ownerLabels(r)}{actions(r)}</div>
             </article>)}
           </div>}
-          {!filtered.length&&<div className="space-y-2 p-12 text-center"><Search className="mx-auto size-7 text-muted-foreground"/><p className="font-medium">{records.length?"No matching candidates":"No imported candidates"}</p><p className="text-sm text-muted-foreground">{records.length?"Try a different search or clear your filters.":"Import Sheet9 to start managing records."}</p>{(records.length>0||isAdmin)&&<Button type="button" size="sm" variant="outline" onClick={()=>records.length?resetFilters():setShowImport(true)}>{records.length?"Clear filters":"Open import"}</Button>}</div>}
+          {!filtered.length&&<div className="space-y-2 p-12 text-center"><Search className="mx-auto size-7 text-muted-foreground"/><p className="font-medium">{records.length?"No matching candidates":mode==="shared"?"No candidates shared with you":"No imported candidates"}</p><p className="text-sm text-muted-foreground">{records.length?"Try a different search or clear your filters.":mode==="shared"?"Candidates shared by your admin will appear here.":"Import Sheet9 to start managing records."}</p>{(records.length>0||isAdmin)&&<Button type="button" size="sm" variant="outline" onClick={()=>records.length?resetFilters():setShowImport(true)}>{records.length?"Clear filters":"Open import"}</Button>}</div>}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-xs text-muted-foreground"><span>Showing {filtered.length?current*pageSize+1:0}–{Math.min((current+1)*pageSize,filtered.length)} of {filtered.length}</span><div className="flex items-center gap-2"><Button type="button" size="icon" variant="outline" className="size-8" aria-label="Previous page" disabled={!current} onClick={()=>setPage(current-1)}><ChevronLeft/></Button><span className="tabular-nums">Page {current+1} of {pages}</span><Button type="button" size="icon" variant="outline" className="size-8" aria-label="Next page" disabled={current+1>=pages} onClick={()=>setPage(current+1)}><ChevronRight/></Button></div></div>
         </div>
       </>}
       <Dialog open={isAdmin&&Boolean(assignment)} onOpenChange={open=>{if(!open&&!assign.isPending)setAssignment(null);}}><DialogContent className="w-[95vw] max-w-2xl max-h-[90dvh] overflow-y-auto">
-        <DialogHeader><DialogTitle>Assign candidate to employees</DialogTitle><DialogDescription>{assignment?.name||"Unnamed candidate"} · Select one or more HR and Backend editors. Uncheck an existing recipient to remove their assignment.</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Share individual candidate</DialogTitle><DialogDescription>{assignment?.name||"Unnamed candidate"} · Select active employees and choose a permission for each. No whole-sheet access is required.</DialogDescription></DialogHeader>
         <div className="space-y-3">
-          <div className="flex items-center justify-between gap-2"><span className="text-sm font-medium">{selectedRecipients.length} selected</span><span className="text-xs text-muted-foreground">Multiple employees per department allowed</span></div>
+          <div className="flex items-center justify-between gap-2"><span className="text-sm font-medium">{selectedRecipients.length} selected</span><span className="text-xs text-muted-foreground">Only this candidate will be shared</span></div>
           <Input aria-label="Search assignment recipients" placeholder="Search by employee name or department…" value={recipientSearch} onChange={e=>setRecipientSearch(e.target.value)}/>
-          {recipients.isLoading&&<p className="text-sm text-muted-foreground">Loading eligible employees…</p>}
-          <div className="max-h-60 space-y-3 overflow-y-auto rounded-lg border p-3">
-            {(["HR","Backend"] as const).map(department=>{
-              const members=(recipients.data??[]).filter(u=>u.department===department&&normalizeSheetText(u.name+" "+(u.email??"")+" "+u.department).includes(normalizeSheetText(recipientSearch)));
-              return <section key={department} className="space-y-2"><h3 className="text-xs font-semibold text-muted-foreground">{department}</h3>
-                {members.map(u=>{
-                  const selected=selectedRecipients.includes(u.id);
-                  const eligible=u.permission==="edit";
-                  return <label key={u.id} className="flex items-center gap-3 rounded-md border p-2 hover:bg-muted/30"><input type="checkbox" checked={selected} disabled={assign.isPending||(!eligible&&!selected)} onChange={e=>setSelectedRecipients(prev=>e.target.checked?[...new Set([...prev,u.id])]:prev.filter(id=>id!==u.id))}/><span className="min-w-0 flex-1"><span className="block text-sm font-medium">{u.name}</span><span className="block break-all text-xs text-muted-foreground">{u.email}</span>{!eligible&&<span className="block text-xs text-amber-700">{u.permission==="view"?"Viewer access":"No spreadsheet access"} · Grant Editor in Share Sheet</span>}</span><span className="text-xs text-muted-foreground">{eligible?(assignment?.assignments.some(a=>a.userId===u.id)?"Already assigned":"Editor"):"Not eligible"}</span></label>;
-                })}
-                {!recipients.isLoading&&!members.length&&<p className="text-xs text-muted-foreground">No matching active {department} members. Check Team settings or clear the search.</p>}
-              </section>;
+          {recipients.isLoading&&<p className="text-sm text-muted-foreground">Loading employees…</p>}
+          <div className="max-h-64 space-y-2 overflow-y-auto rounded-lg border p-3">
+            {(recipients.data??[]).filter(u=>normalizeSheetText(u.name+" "+(u.email??"")+" "+(u.department??"")).includes(normalizeSheetText(recipientSearch))).map(u=>{
+              const selected=selectedRecipients.includes(u.id);
+              return <div key={u.id} className="flex flex-wrap items-center gap-3 rounded-md border p-2">
+                <label className="flex min-w-40 flex-1 items-center gap-3"><input type="checkbox" checked={selected} disabled={assign.isPending} onChange={e=>setSelectedRecipients(prev=>e.target.checked?[...new Set([...prev,u.id])]:prev.filter(id=>id!==u.id))}/><span className="min-w-0"><span className="block text-sm font-medium">{u.name}</span><span className="block text-xs text-muted-foreground">{u.department??"Unassigned"} · {u.email}</span></span></label>
+                <select aria-label={"Candidate permission for "+u.name} className="rounded-md border bg-background px-2 py-1 text-sm" disabled={!selected||assign.isPending} value={recipientPermissions[u.id]??"view"} onChange={e=>setRecipientPermissions(prev=>({...prev,[u.id]:e.target.value as "view"|"edit"}))}><option value="view">Viewer</option><option value="edit">Editor</option></select>
+              </div>;
             })}
-            {assignment?.assignments.filter(a=>!recipients.data?.some(u=>u.id===a.userId&&(u.department==="HR"||u.department==="Backend"))).map(a=><label key={a.userId} className="flex items-center gap-2 rounded border p-2 text-sm"><input type="checkbox" checked={selectedRecipients.includes(a.userId)} disabled={assign.isPending||recipients.isLoading} onChange={e=>setSelectedRecipients(prev=>e.target.checked?[...new Set([...prev,a.userId])]:prev.filter(id=>id!==a.userId))}/><span>{a.name} · {a.department} <span className="text-xs text-muted-foreground">(Existing assignment; account not currently eligible)</span></span></label>)}
+            {!recipients.isLoading&&!(recipients.data??[]).some(u=>normalizeSheetText(u.name+" "+(u.email??"")+" "+(u.department??"")).includes(normalizeSheetText(recipientSearch)))&&<p className="text-sm text-muted-foreground">No matching active employees. Check Team settings.</p>}
+            {assignment?.assignments.filter(a=>!recipients.data?.some(u=>u.id===a.userId)).map(a=><label key={a.userId} className="flex items-center gap-2 rounded border p-2 text-sm"><input type="checkbox" checked={selectedRecipients.includes(a.userId)} disabled={assign.isPending||recipients.isLoading} onChange={e=>setSelectedRecipients(prev=>e.target.checked?[...new Set([...prev,a.userId])]:prev.filter(id=>id!==a.userId))}/><span>{a.name} · Inactive or unavailable account — uncheck to remove.</span></label>)}
           </div>
-          <p className="text-xs text-muted-foreground">All matching active HR and Backend members are listed. Only Editors can receive new assignments. Grant Editor access explicitly using Share Sheet; no permissions are changed here.</p>
-          <label className="block space-y-1 text-sm font-medium">Custom message / work instructions <span className="font-normal text-muted-foreground">(optional)</span><textarea className="block w-full rounded-md border bg-background p-3 text-sm font-normal" rows={4} maxLength={2000} value={assignmentMessage} disabled={assign.isPending} onChange={e=>setAssignmentMessage(e.target.value)} placeholder="e.g. Please contact this candidate, confirm the interview date and update the outcome in the shared sheet."/></label>
-          <div className="flex justify-between gap-2 text-xs text-muted-foreground"><span>New message applies to every selected recipient; leave blank to keep existing instructions.</span><span>{assignmentMessage.length}/2000</span></div>
-          {assignment?.assignments.some(a=>!selectedRecipients.includes(a.userId))&&<p className="rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">Saving will remove {assignment.assignments.filter(a=>!selectedRecipients.includes(a.userId)).length} existing assignment(s). Whole-sheet permissions are not changed.</p>}
+          <p className="text-xs text-muted-foreground">Viewer: read only. Editor: may update this candidate, subject to HR/Backend outcome restrictions. This does not grant access to other candidates or change whole-sheet permissions. An explicit Viewer grant also makes this candidate read-only for an existing sheet editor.</p>
+          <label className="block space-y-1 text-sm font-medium">Custom message / work instructions <span className="font-normal text-muted-foreground">(optional)</span><textarea className="block w-full rounded-md border bg-background p-3 text-sm font-normal" rows={4} maxLength={2000} value={assignmentMessage} disabled={assign.isPending} onChange={e=>setAssignmentMessage(e.target.value)} placeholder="Enter instructions for the selected employees…"/></label>
+          <div className="flex justify-between gap-2 text-xs text-muted-foreground"><span>New message applies to all selected recipients; leave blank to preserve existing instructions.</span><span>{assignmentMessage.length}/2000</span></div>
+          {assignment?.assignments.some(a=>!selectedRecipients.includes(a.userId))&&<p className="rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">Saving removes {assignment.assignments.filter(a=>!selectedRecipients.includes(a.userId)).length} individual share(s). Separate whole-sheet permissions remain unchanged.</p>}
         </div>
         {recipients.error&&<p role="alert" className="text-sm text-red-700">{recipients.error.message}</p>}{assign.error&&<p role="alert" className="text-sm text-red-700">{assign.error.message}</p>}
-        <DialogFooter><Button type="button" variant="outline" disabled={assign.isPending} onClick={()=>setAssignment(null)}>Cancel</Button><Button type="button" disabled={assign.isPending||recipients.isLoading||Boolean(recipients.error)||(!selectedRecipients.length&&Boolean(assignmentMessage.trim()))} onClick={()=>assign.mutate()}>{assign.isPending?"Saving…":"Save assignments ("+selectedRecipients.length+")"}</Button></DialogFooter>
+        <DialogFooter><Button type="button" variant="outline" disabled={assign.isPending} onClick={()=>setAssignment(null)}>Cancel</Button><Button type="button" disabled={assign.isPending||recipients.isLoading||Boolean(recipients.error)||(!selectedRecipients.length&&Boolean(assignmentMessage.trim()))||selectedRecipients.some(id=>!recipients.data?.some(u=>u.id===id))} onClick={()=>assign.mutate()}>{assign.isPending?"Saving…":"Save sharing ("+selectedRecipients.length+")"}</Button></DialogFooter>
       </DialogContent></Dialog>
       <Dialog open={canEdit&&Boolean(rowEdit)} onOpenChange={open=>{if(!open&&!rowSave.isPending)setRowEdit(null);}}><DialogContent className="max-h-[90dvh] w-[95vw] max-w-3xl overflow-y-auto p-4 sm:p-6">
         <DialogHeader><DialogTitle>Edit candidate record</DialogTitle><DialogDescription>{rowEdit?.record.name||"Unnamed candidate"} · Record #{rowEdit?rowEdit.record.rowNumber-1:""} · Saved directly to MongoDB</DialogDescription></DialogHeader>
