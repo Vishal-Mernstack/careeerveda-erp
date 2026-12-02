@@ -83,6 +83,8 @@ export function AppShell() {
     qc.removeQueries({queryKey:["admin-mock-interviews"]});
     qc.removeQueries({queryKey:["mock-sheet-access"]});
     qc.removeQueries({queryKey:["mock-sheet-recipients"]});
+    await qc.cancelQueries({queryKey:["company-applications"]});
+    qc.removeQueries({queryKey:["company-applications"]});
     await qc.cancelQueries({queryKey:["student-profile"]});
     await qc.cancelQueries({queryKey:["students"]});
     qc.removeQueries({queryKey:["student-profile"]});
