@@ -190,13 +190,14 @@ export const updateTask = createServerFn({ method: "POST" })
           if (data.progressNote !== undefined) patch.progressNote = data.progressNote;
         }
 
-        await tasks.updateOne({ _id: existing._id }, { $set: patch });
+        const updated=await tasks.updateOne({_id:existing._id,assigneeId:existing.assigneeId,assignedBy:existing.assignedBy,updatedAt:existing.updatedAt},{$set:patch});
+        if(!updated.matchedCount)throw new AppError("Task changed; refresh before editing",409);
         await logActivity({
           actorId: profile.id,
           action: "task_updated",
           entityType: "task",
           entityId: String(existing._id),
-          details: patch,
+          details: {fields:Object.keys(patch)},
         });
         return mapTask({ ...existing, ...patch });
       },
