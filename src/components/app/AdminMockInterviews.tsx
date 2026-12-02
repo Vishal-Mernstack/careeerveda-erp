@@ -22,10 +22,10 @@ function parseImport(text:string):string[][] {
   row.push(cell);if(row.some(v=>v.trim()))rows.push(row);
   const key=(v:string)=>v.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g,"");
   const header=rows.shift();
-  if(!header||header.length!==16||SHEET9_HEADERS.some((v,i)=>key(v)!==key(header[i]??"")))throw new Error("Use the original Sheet9 CSV with all 16 headings in order.");
+  if(!header||header.length<16||header.slice(16).some(v=>v.trim())||SHEET9_HEADERS.some((v,i)=>key(v)!==key(header[i]??"")))throw new Error("Use the original Sheet9 CSV with all 16 headings in order.");
   if(!rows.length||rows.length>5000)throw new Error("Import 1 to 5000 records at a time.");
   const seen=new Set<string>();
-  return rows.map((r,i)=>{if(r.length>16)throw new Error("Too many columns at row "+(i+2));const cells=Array.from({length:16},(_,j)=>(r[j]??"").trim());const serial=cells[0]!;if(!/^[1-9][0-9]{0,8}$/.test(serial)||seen.has(serial)||!(cells[1]||cells[2]||cells[3])||cells.some(v=>v.length>2000))throw new Error("Invalid data or duplicate serial at row "+(i+2));seen.add(serial);return cells;});
+  return rows.map((r,i)=>{if(r.slice(16).some(v=>v.trim()))throw new Error("Unexpected populated columns at row "+(i+2));const cells=Array.from({length:16},(_,j)=>(r[j]??"").trim());const serial=cells[0]!;if(!/^[1-9][0-9]{0,8}$/.test(serial)||seen.has(serial)||!(cells[1]||cells[2]||cells[3])||cells.some(v=>v.length>2000))throw new Error("Invalid data or duplicate serial at row "+(i+2));seen.add(serial);return cells;});
 }
 export function AdminMockInterviews(){
   const qc=useQueryClient();
@@ -46,7 +46,7 @@ export function AdminMockInterviews(){
   const ingest=useMutation({mutationFn:async()=>{
     const rows=parseImport(importText);
     let inserted=0,existing=0;
-    for(let i=0;i<rows.length;i+=20){const result=await importMongoMockRows({data:{rows:rows.slice(i,i+20)}});inserted+=result.inserted;existing+=result.existing;}
+    for(let i=0;i<rows.length;i+=5){const result=await importMongoMockRows({data:{rows:rows.slice(i,i+5)}});inserted+=result.inserted;existing+=result.existing;}
     return {inserted,existing};
   },onSettled:async()=>{await qc.invalidateQueries({queryKey:["admin-mock-interviews"]});},onSuccess:()=>setImportText("")});
   const q=useQuery({queryKey:["admin-mock-interviews","mongodb"],queryFn:()=>listMongoMockRows(),refetchInterval:60000,staleTime:0,refetchOnMount:"always"});
