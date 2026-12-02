@@ -8,6 +8,7 @@ import { getCollection, parseObjectId } from "./mongo";
 import { logActivity } from "./activity";
 import { parseMockSheet, SHEET9_HEADERS, resolveMockColumn, summarizeMockRecords, type MockField } from "@/lib/mock-sheet";
 import { mergeMockAssignments, mockCandidateAccess, mockWorkflowError, type MockAssignment } from "@/lib/mock-workflow";
+import { validateMockImportRow } from "@/lib/mock-import";
 type Context={user?:SessionUser;userId?:string};
 type Doc={_id:string;serial:string;cells:string[];version:number;updatedAt:Date;updatedBy:string;assignments?:MockAssignment[]};
 const collection=()=>getCollection<Doc>("crm_mock_interviews");
@@ -16,14 +17,16 @@ const dataset="Sheet9";
 export const importMongoMockRows=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(z.object({rows:z.array(z.array(z.string().max(2000)).length(16)).min(1).max(100)})).handler(withSecurity(async ({context,data}:{context:Context;data:{rows:string[][]}})=>{
  const profile=await requireSessionProfile(context);assertAdmin(profile);
  const seen=new Set<string>();
- const docs=data.rows.map(cells=>{
-  const serial=cells[0]?.trim()??"";
-  if(!/^[1-9][0-9]{0,8}$/.test(serial)||seen.has(serial))throw new AppError("Invalid or duplicate serial number",400);
+ const docs=data.rows.map((input,index)=>{
+  const cells=input.map(v=>v.trim());
+  try{validateMockImportRow(cells,index+1);}catch(error){throw new AppError(error instanceof Error?error.message:"Invalid candidate row",400);}
+  const serial=cells[0]!;
+  if(seen.has(serial))throw new AppError("Duplicate serial number in import batch: "+serial,400);
   seen.add(serial);
-  if(parseMockSheet(dataset,[headers,cells]).records.length!==1)throw new AppError("Each row needs a candidate name, phone or email",400);
   return {_id:dataset+":"+serial,serial,cells,version:1,updatedAt:new Date(),updatedBy:profile.id};
  });
  const col=await collection();
+ // Re-import is deliberately insert-only: never overwrite an edited candidate.
  const result=await col.bulkWrite(docs.map(doc=>({updateOne:{filter:{_id:doc._id},update:{$setOnInsert:doc},upsert:true}})),{ordered:true});
  await logActivity({actorId:profile.id,action:"mock_mongo_import",entityType:"mock_interviews",entityId:dataset,details:{inserted:result.upsertedCount,existing:result.matchedCount}});
  return {inserted:result.upsertedCount,existing:result.matchedCount};
