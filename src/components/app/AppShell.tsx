@@ -61,7 +61,6 @@ const memberNav: NavItem[] = [
   { to: "/app/activity", label: "My Activity", icon: Activity },
   { to: "/app/shared", label: "Shared With Me", icon: Share2 },
   { to: "/candidates", label: "Candidates", icon: ContactRound, permission: "candidates" },
-  { to: "/sheets", label: "Google Sheets", icon: Sheet, permission: "sheets" },
   hrInterviewsNav,
 ];
 
@@ -74,26 +73,17 @@ export function AppShell() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const nav = (profile.role === "admin" ? adminNav : memberNav).filter(
     (item) =>
+      (profile.role==="admin" || !["/candidates","/hr-interviews"].includes(item.to) || sheetShared) &&
       (!item.permission || profile.navPermissions?.[item.permission] || (item.to==="/candidates"&&sheetShared)) &&
       (!item.show || item.show(profile) || (item.to==="/hr-interviews"&&sheetShared)),
   );
 
   async function logout() {
     await logoutFn();
-    await qc.cancelQueries({queryKey:["admin-mock-interviews"]});
-    qc.removeQueries({queryKey:["admin-mock-interviews"]});
-    qc.removeQueries({queryKey:["mock-sheet-access"]});
-    qc.removeQueries({queryKey:["mock-sheet-recipients"]});
-    await qc.cancelQueries({queryKey:["company-applications"]});
-    qc.removeQueries({queryKey:["company-applications"]});
-    await qc.cancelQueries({queryKey:["student-profile"]});
-    await qc.cancelQueries({queryKey:["students"]});
-    await qc.cancelQueries({queryKey:["student-source-options"]});
-    qc.removeQueries({queryKey:["student-source-options"]});
-    qc.removeQueries({queryKey:["student-profile"]});
-    qc.removeQueries({queryKey:["students"]});
-    await router.invalidate();
-    await router.navigate({ to: "/login" });
+    await qc.cancelQueries();
+    qc.clear();
+    // Discard every user-specific cache, router loader and component state.
+    window.location.replace("/login");
   }
 
   return (
