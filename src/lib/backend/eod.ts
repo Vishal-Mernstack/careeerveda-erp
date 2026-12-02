@@ -124,7 +124,7 @@ export const getAdminEmployeeEodReports = createServerFn({ method: "GET" })
     withSecurity(async ({ context, data }: { context: AuthContext; data: { userId: string } }) => {
       const profile = await requireSessionProfile(context);
       assertAdmin(profile);
-      const oid = parseObjectId(data.userId);
+      const oid = await parseObjectId(data.userId);
       const usersCol = await getCollection<UserDoc>("users");
       const user = oid ? await usersCol.findOne({ _id: oid }) : null;
       const col = await getCollection<EodDoc>("eod_reports");
@@ -153,7 +153,7 @@ export const upsertMyEodReport = createServerFn({ method: "POST" })
         const now = new Date();
         if (existing) {
           await col.updateOne(
-            { _id: existing._id },
+            { _id: existing._id, userId: profile.id },
             {
               $set: {
                 completedWork: data.completedWork,
