@@ -15,6 +15,8 @@ import {
   CalendarCheck2,
 } from "lucide-react";
 import { logoutFn } from "@/lib/backend/auth";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { getMyMockSheetAccess } from "@/lib/backend/mock-access";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useSessionProfile } from "@/lib/auth/session-context";
@@ -65,15 +67,22 @@ const memberNav: NavItem[] = [
 export function AppShell() {
   const profile = useSessionProfile();
   const router = useRouter();
+  const qc=useQueryClient();
+  const mockAccess=useQuery({queryKey:["mock-sheet-access",profile.id],queryFn:()=>getMyMockSheetAccess(),enabled:profile.role!=="admin",refetchInterval:15000,staleTime:0});
+  const sheetShared=!mockAccess.error&&!!mockAccess.data&&mockAccess.data.access!=="none";
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const nav = (profile.role === "admin" ? adminNav : memberNav).filter(
     (item) =>
       (!item.permission || profile.navPermissions?.[item.permission]) &&
-      (!item.show || item.show(profile)),
+      (!item.show || item.show(profile) || (item.to==="/hr-interviews"&&sheetShared)),
   );
 
   async function logout() {
     await logoutFn();
+    await qc.cancelQueries({queryKey:["admin-mock-interviews"]});
+    qc.removeQueries({queryKey:["admin-mock-interviews"]});
+    qc.removeQueries({queryKey:["mock-sheet-access"]});
+    qc.removeQueries({queryKey:["mock-sheet-recipients"]});
     await router.invalidate();
     await router.navigate({ to: "/login" });
   }
