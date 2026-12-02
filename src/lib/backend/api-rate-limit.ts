@@ -1,5 +1,6 @@
 import {getCollection} from "./mongo";
 import {AppError} from "./security";
+import {logActivity} from "./activity";
 type Bucket={_id:string;count:number;expiresAt:Date};
 let indexPromise:Promise<unknown>|undefined;
 export async function assertUserRateLimit(userId:string,method:string){
@@ -9,5 +10,9 @@ export async function assertUserRateLimit(userId:string,method:string){
  const minute=Math.floor(Date.now()/60000),write=!["GET","HEAD","OPTIONS"].includes(method.toUpperCase());
  const id=userId+":"+(write?"write":"read")+":"+minute;
  const row=await col.findOneAndUpdate({_id:id},{$inc:{count:1},$setOnInsert:{expiresAt:new Date((minute+2)*60000)}},{upsert:true,returnDocument:"after"});
- if(!row||row.count>(write?240:300))throw new AppError("Too many requests. Try again in a minute.",429);
+ const limit=write?240:300;
+ if(!row||row.count>limit){
+  if(row?.count===limit+1)await logActivity({actorId:userId,action:"security_api_rate_limited",entityType:"authorization"});
+  throw new AppError("Too many requests. Try again in a minute.",429);
+ }
 }
