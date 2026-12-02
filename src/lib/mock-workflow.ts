@@ -1,7 +1,7 @@
 import type { MockField } from "./mock-sheet";
 
 export type WorkflowDepartment="HR"|"Backend";
-export type MockAssignment={userId:string;name:string;department:WorkflowDepartment;assignedBy:string;assignedAt:string};
+export type MockAssignment={userId:string;name:string;department:WorkflowDepartment;assignedBy:string;assignedAt:string;message?:string;messageUpdatedAt?:string;messageUpdatedBy?:string};
 export const MOCK_OUTCOMES=["Scheduled","Completed","Pending","Cancelled","Rescheduled","No show"] as const;
 type Actor={id:string;role:string;department:string|null};
 const statusKey=(value:string)=>value.trim().toLowerCase();
@@ -32,4 +32,26 @@ export function mockWorkflowError(actor:Actor,assignments:MockAssignment[],befor
     if(protectedFields.includes("status")&&statusKey(beforeStatus)!==statusKey(afterStatus)&&!protectedFields.includes("cancellationReason"))return "Enter a new reason for this changed outcome using Edit record.";
   }
   return null;
+}
+
+/** Retain selected assignments, add new recipients and update instructions only
+ * when a nonblank message is supplied. Unselected recipients are removed. */
+export function mergeMockAssignments(
+  previous:MockAssignment[],
+  selectedIds:string[],
+  eligible:Pick<MockAssignment,"userId"|"name"|"department">[],
+  message:string,
+  actorId:string,
+  now:string,
+):MockAssignment[]{
+  const old=new Map(previous.map(a=>[a.userId,a]));
+  const available=new Map(eligible.map(a=>[a.userId,a]));
+  const note=message.trim();
+  return [...new Set(selectedIds)].map(id=>{
+    const existing=old.get(id);
+    const member=available.get(id);
+    if(!member&&(!existing||note))throw new Error("Each new or messaged recipient must be an active HR or Backend editor.");
+    const assignment=existing?{...existing,...(member??{})}:{...member!,assignedBy:actorId,assignedAt:now};
+    return note?{...assignment,message:note,messageUpdatedAt:now,messageUpdatedBy:actorId}:assignment;
+  });
 }
