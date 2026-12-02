@@ -1,4 +1,4 @@
-import { createMiddleware, createServerFn } from "@tanstack/react-start";
+import { createMiddleware, createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { getCookie, setCookie, getRequest } from "@tanstack/react-start/server";
 import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
@@ -94,7 +94,7 @@ async function sign(user:UserDoc,mfaVerified:boolean){
     .sign(secret());
 }
 
-async function userIdFromCookie(revoke = false) {
+const userIdFromCookie = createServerOnlyFn(async (revoke = false) => {
   const token = getCookie(COOKIE_NAME);
   if (!token) return null;
   try {
@@ -112,7 +112,7 @@ async function userIdFromCookie(revoke = false) {
   } catch {
     return null;
   }
-}
+});
 
 export async function getUserById(id: string) {
   const oid = await parseObjectId(id);
