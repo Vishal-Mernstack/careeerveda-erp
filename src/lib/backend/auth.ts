@@ -43,6 +43,8 @@ export type UserDoc = {
   authVersion?: string;
   __seedTag?: string;
   requiresPasswordReset?: boolean;
+  mfaSecretEncrypted?: string;
+  mfaLastStep?: number;
   fullName: string;
   department: Department | null;
   role: AppRole;
@@ -73,15 +75,16 @@ function toSessionUser(doc: UserDoc): SessionUser {
   };
 }
 
-type AuthSession={sid:string;userId:string;expiresAt:Date;authVersion:string};
-async function sign(user:UserDoc){
+type AuthSession={sid:string;userId:string;expiresAt:Date;authVersion:string;mfaVerified?:boolean};
+function requiresMfa(user:UserDoc){return Boolean(user.mfaSecretEncrypted)||(isProduction()&&user.role==="admin");}
+async function sign(user:UserDoc,mfaVerified:boolean){
   const userId=String(user._id),authVersion=user.authVersion??"initial-v2";
   const sid = crypto.randomUUID();
   const sessions = await getCollection<AuthSession>("auth_sessions");
   await sessions.createIndex({expiresAt:1},{expireAfterSeconds:0});
   await sessions.createIndex({sid:1},{unique:true});
   await sessions.createIndex({userId:1});
-  await sessions.insertOne({sid,userId,authVersion,expiresAt:new Date(Date.now()+SESSION_MAX_AGE_SECONDS*1000)});
+  await sessions.insertOne({sid,userId,authVersion,mfaVerified,expiresAt:new Date(Date.now()+SESSION_MAX_AGE_SECONDS*1000)});
   return new SignJWT({ sub: userId }).setJti(sid)
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
@@ -105,7 +108,7 @@ async function userIdFromCookie(revoke = false) {
     const filter={sid:payload.jti,userId:payload.sub,expiresAt:{$gt:new Date()}};
     if(revoke){await sessions.deleteOne(filter);return null;}
     const session=await sessions.findOne(filter);
-    return session&&typeof session.authVersion==="string"?{id:payload.sub,authVersion:session.authVersion}:null;
+    return session&&typeof session.authVersion==="string"?{id:payload.sub,authVersion:session.authVersion,mfaVerified:session.mfaVerified===true}:null;
   } catch {
     return null;
   }
@@ -157,7 +160,7 @@ async function currentUser() {
   if(!session)return null;
   await migrateLegacyDepartments();
   const user=await getUserById(session.id);
-  if(!user||user.active===false||!["admin","member"].includes(user.role)||needsCredentialRotation(user)||(user.authVersion??"initial-v2")!==session.authVersion)return null;
+  if(!user||user.active===false||!["admin","member"].includes(user.role)||needsCredentialRotation(user)||(user.authVersion??"initial-v2")!==session.authVersion||(requiresMfa(user)&&(!user.mfaSecretEncrypted||!session.mfaVerified)))return null;
   return user;
 }
 
@@ -179,6 +182,7 @@ export const getSessionProfile = createServerFn({ method: "GET" }).handler(
 const loginSchema = z.object({
   email: z.string().email().max(200),
   password: z.string().min(1).max(200),
+  otp: z.string().regex(/^\d{6}$/).optional(),
 });
 
 function cookieOptions() {
@@ -205,12 +209,30 @@ export const loginFn = createServerFn({ method: "POST" })
         // the account exists (OWASP A07 user enumeration).
         const hash = user?.passwordHash ?? DUMMY_PASSWORD_HASH;
         const ok = new TextEncoder().encode(data.password).length<=72 && await bcrypt.compare(data.password, hash);
-        if (!user || user.active === false || !ok || needsCredentialRotation(user)) {
+        if (!user || user.active === false || !["admin","member"].includes(user.role) || !ok || needsCredentialRotation(user)) {
           await logActivity({actorId:user?String(user._id):"anonymous",action:"security_login_failed",entityType:"authentication"});
           throw new AppError("Invalid login credentials", 401);
         }
 
-        const token = await sign(user);
+        let mfaVerified=false;
+        if(requiresMfa(user)){
+          if(!user.mfaSecretEncrypted){
+            await logActivity({actorId:String(user._id),action:"security_mfa_enrollment_required",entityType:"authentication"});
+            throw new AppError("Administrator authenticator enrollment required. Contact your authorized system operator.",403);
+          }
+          const {decryptTotp,matchTotp}=await import("./totp");
+          const key=process.env["MFA_ENCRYPTION_KEY"]??"";
+          const seed=decryptTotp(user.mfaSecretEncrypted,String(user._id),key);
+          const step=matchTotp(seed,data.otp??"",Date.now(),user.mfaLastStep??-1);
+          if(step===null){
+            await logActivity({actorId:String(user._id),action:"security_mfa_failed",entityType:"authentication"});
+            throw new AppError("Invalid or already used authenticator code",401);
+          }
+          const used=await users.updateOne({_id:user._id,active:{$ne:false},passwordHash:user.passwordHash,mfaSecretEncrypted:user.mfaSecretEncrypted,authVersion:user.authVersion??{$exists:false},$or:[{mfaLastStep:{$exists:false}},{mfaLastStep:{$lt:step}}]},{$set:{mfaLastStep:step}});
+          if(!used.matchedCount)throw new AppError("Authenticator code already used or account changed",401);
+          mfaVerified=true;
+        }
+        const token = await sign(user,mfaVerified);
         await logActivity({actorId:String(user._id),action:"security_login_success",entityType:"authentication"});
         setCookie(COOKIE_NAME, token, { ...cookieOptions(), maxAge: SESSION_MAX_AGE_SECONDS });
         return { ok: true, user: toSessionUser(user) };
