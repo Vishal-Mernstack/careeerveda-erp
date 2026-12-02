@@ -162,10 +162,11 @@ export function applySecurityHeaders(response: Response): Response {
         "img-src 'self' data: blob: https:",
         "font-src 'self' data: https:",
         "style-src 'self' 'unsafe-inline' https:",
-        // TanStack Start hydrates with inline scripts; keep them allowed but
-        // forbid remote script hosts.
-        "script-src 'self' 'unsafe-inline'",
-        "connect-src 'self' https: wss:",
+        // A production response missing the nonce must fail closed; only an explicitly
+        // configured report-only preview retains the compatibility fallback.
+        isProduction()&&!headers.has("Content-Security-Policy-Report-Only")?"script-src 'self'":"script-src 'self' 'unsafe-inline'",
+        "script-src-attr 'none'",
+        isProduction()?"connect-src 'self'":"connect-src 'self' https: wss:",
       ].join("; "),
     );
   }
