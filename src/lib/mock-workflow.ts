@@ -9,6 +9,7 @@ const cancelled=(value:string)=>["cancelled","canceled"].includes(statusKey(valu
 /** The browser and server use the same field policy; row access is checked separately. */
 export function canEditMockField(actor:Actor,assignments:MockAssignment[],field:MockField):boolean {
  if(actor.role==="admin")return true;
+ if(!assignments.some(a=>a.userId===actor.id&&a.department===actor.department))return false;
  if(["name","email","phone","course","month","id"].includes(field))return false;
  if(actor.department!=="HR"&&actor.department!=="Backend")return false;
  if(["callingDate","message","callingStatus","callingRemark","whatsappStatus"].includes(field))return actor.department==="Backend";
@@ -80,12 +81,12 @@ export function mergeMockAssignments(
 
 /** Explicit row grants are independent of sheet grants. A legacy assignment
  * can appear in the inbox only while its recipient already has sheet access. */
-export function mockCandidateAccess(actor:Actor & {active?:boolean},assignments:MockAssignment[],sheetAccess:"admin"|"edit"|"view"|"none",sharedOnly=false):"admin"|"edit"|"view"|"none"{
+export function mockCandidateAccess(actor:Actor & {active?:boolean},assignments:MockAssignment[],sheetAccess:"admin"|"edit"|"view"|"none",_sharedOnly=false):"admin"|"edit"|"view"|"none"{
   if(actor.active===false)return "none";
   if(actor.role==="admin")return "admin";
-  const assignment=assignments.find(a=>a.userId===actor.id);
+  const assignment=assignments.find(a=>a.userId===actor.id&&a.department===actor.department);
   const permission=assignment?.permission;
   if(permission==="view"||permission==="edit")return permission;
-  if(sharedOnly&&!assignment)return "none";
+  if(!assignment)return "none"; // Never let a blanket grant expose another candidate.
   return sheetAccess==="edit"||sheetAccess==="view"?sheetAccess:"none";
 }
