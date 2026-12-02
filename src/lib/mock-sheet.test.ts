@@ -1,5 +1,5 @@
 import { describe,it,expect } from "vitest";
-import { parseMockSheet,uniqueMockRecords,displayMockValue,isMissingMockValue,mockRowSnapshot,resolveMockColumn } from "./mock-sheet";
+import { parseMockSheet,uniqueMockRecords,displayMockValue,isMissingMockValue,mockRowSnapshot,resolveMockColumn,isMockInterviewSheet } from "./mock-sheet";
 describe("mock interview ingestion",()=>{
   it("detects headers after titles and preserves physical row numbers",()=>{
     const result=parseMockSheet("Sheet2",[["December report"],[],["Student Name","Mock Score","Mock Status"],["Asha","8","Passed"],["Mock Status","Student Name","Mock Score"],["Pending","Ravi",""]]);
