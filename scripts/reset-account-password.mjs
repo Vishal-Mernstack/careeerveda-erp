@@ -13,7 +13,7 @@ try{
  if(matches.length!==1||matches[0].active===false)throw new Error("Expected exactly one active existing account. No changes made.");
  const user=matches[0],password="Aa7!"+randomBytes(24).toString("base64url");
  const passwordHash=await bcrypt.hash(password,12);
- const changed=await users.updateOne({_id:user._id,passwordHash:user.passwordHash},{$set:{passwordHash,authVersion:randomUUID(),updatedAt:new Date()}});
+ const changed=await users.updateOne({_id:user._id,passwordHash:user.passwordHash},{$set:{passwordHash,authVersion:randomUUID(),requiresPasswordReset:false,updatedAt:new Date()}});
  if(changed.matchedCount!==1)throw new Error("Account changed concurrently. Retry.");
  // Version check already invalidates old sessions even if cleanup fails.
  try{await db.collection("auth_sessions").deleteMany({userId:String(user._id)});}catch{console.warn("Old session cleanup failed; version check still rejects them.");}
