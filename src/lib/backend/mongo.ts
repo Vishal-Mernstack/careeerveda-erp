@@ -18,7 +18,8 @@ export async function getMongoClient() {
   if (!globalThis.__mongoClientPromise) {
     const pending = (async () => {
       const { MongoClient: Client } = await import("mongodb");
-      const client = new Client(uri(), { maxPoolSize: 10, minPoolSize: 0, maxIdleTimeMS: 60000, serverSelectionTimeoutMS: 10000 });
+      const production=process.env["NODE_ENV"]==="production"||process.env["VERCEL"]==="1"||process.env["RENDER"]==="true";
+      const client = new Client(uri(), { maxPoolSize: 10, minPoolSize: 0, maxIdleTimeMS: 60000, serverSelectionTimeoutMS: 10000, ...(production?{tls:true,tlsAllowInvalidCertificates:false,tlsAllowInvalidHostnames:false,tlsInsecure:false}:{}) });
       try { return await client.connect(); }
       catch (error) { await client.close().catch(() => {}); throw error; }
     })();
