@@ -143,7 +143,7 @@ export function applySecurityHeaders(response: Response): Response {
   headers.set("X-Robots-Tag","noindex, nofollow");
   if(isProduction())set("Strict-Transport-Security","max-age=31536000");
   set("X-Content-Type-Options", "nosniff");
-  set("Referrer-Policy", "strict-origin-when-cross-origin");
+  set("Referrer-Policy", "no-referrer");
   set("X-Frame-Options", "DENY");
   set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
   set("Cross-Origin-Opener-Policy", "same-origin");
