@@ -7,7 +7,7 @@ export type ImportPreview={rows:string[][];duplicates:number;format:string};
 const clean=(v:string)=>v.replace(/&(?:nbsp|#160|#x20|#32);/gi," ").trim();
 const key=(v:string)=>headerKey(clean(v));
 
-function readDelimited(text:string,delimiter:string):string[][]{
+export function readDelimited(text:string,delimiter:string):string[][]{
   const rows:string[][]=[];
   let row:string[]=[],cell="",quoted=false,closed=false;
   function pushCell(){row.push(cell);cell="";closed=false;}
