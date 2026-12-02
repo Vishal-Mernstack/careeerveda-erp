@@ -6,6 +6,7 @@ import type { ObjectId } from "mongodb";
 import { z } from "zod";
 import {
   normalizeNavPermissions,
+  DEPARTMENTS,
   type AppRole,
   type Department,
   type NavPermissions,
@@ -125,7 +126,9 @@ export async function grantSharedPageAccess(
   const users = await getCollection<UserDoc>("users");
   const update = { $set: { "navPermissions.shared": true, updatedAt: new Date() } };
   if (recipientType === "department") {
-    await users.updateMany({ department: recipientValue, active: { $ne: false } }, update);
+    const department=DEPARTMENTS.find(value=>value===recipientValue);
+    if(!department)throw new AppError("Invalid department",400);
+    await users.updateMany({ department, active: { $ne: false } }, update);
     return;
   }
   const oid = await parseObjectId(recipientValue);
