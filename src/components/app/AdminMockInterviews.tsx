@@ -43,9 +43,21 @@ export function AdminMockInterviews(){
   const [missingOnly,setMissingOnly]=useState(false);
   const [showImport,setShowImport]=useState(false);
   const [showFilters,setShowFilters]=useState(false);
-  const [pageSize,setPageSize]=useState(25);
+  const [pageSize,setPageSize]=useState(50);
   const save=useMutation({mutationFn:()=>{if(!editing) throw new Error("Select a field"); const {record,field,value}=editing; return updateMongoMockField({data:{recordId:record.recordId,version:record.version,field,value}});},onSuccess:async()=>{setEditing(null);await qc.invalidateQueries({queryKey:["admin-mock-interviews"]});}});
-  function cell(r:StoredRecord,field:MockField){return <button type="button" className={"max-w-full text-left break-words "+(!r[field]?"text-muted-foreground ":"")+(r.editableFields.includes(field)?"hover:underline underline-offset-2 focus-visible:outline focus-visible:outline-2":"cursor-default")} disabled={!r.editableFields.includes(field)||save.isPending||rowSave.isPending} title={r.editableFields.includes(field)?"Edit "+field:"Column not available in source"} onClick={()=>{setRowEdit(null);save.reset();setEditing({record:r,field,value:r[field]});}}>{displayMockValue(r[field])}</button>;}
+  function cell(r:StoredRecord,field:MockField){
+    const selected=editing?.record.recordId===r.recordId&&editing.field===field;
+    const editable=r.editableFields.includes(field);
+    const label=fields.find(([key])=>key===field)?.[1]??field;
+    if(selected&&editing){
+      return <form className="w-full" onSubmit={e=>{e.preventDefault();if(!save.isPending)save.mutate();}}>
+        <input autoFocus aria-label={"Edit "+label} className="h-9 w-full min-w-0 rounded-none border-2 border-blue-600 bg-background px-2 text-sm outline-none" maxLength={2000} value={editing.value} disabled={save.isPending} onChange={e=>setEditing(prev=>prev?{...prev,value:e.target.value}:null)} onKeyDown={e=>{if(e.key==="Escape"&&!save.isPending){e.preventDefault();setEditing(null);save.reset();}}}/>
+      </form>;
+    }
+    return <button type="button" className={"block min-h-9 w-full whitespace-pre-wrap break-words px-2 py-1.5 text-left text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 "+(!r[field]?"text-muted-foreground ":"")+(editable?"cursor-cell hover:bg-blue-50/60 dark:hover:bg-blue-950/30":"cursor-default")} disabled={!editable||Boolean(editing)||save.isPending||rowSave.isPending||Boolean(rowEdit)} title={editable?label+": "+displayMockValue(r[field])+" — click to edit":label+" — read only"} onClick={()=>{save.reset();rowSave.reset();setEditing({record:r,field,value:r[field]});}}>
+      {r[field]&&["callingStatus","status","cvReceived"].includes(field)?pill(r[field]):displayMockValue(r[field])}
+    </button>;
+  }
   const [importText,setImportText]=useState("");
   const [importError,setImportError]=useState("");
   const ingest=useMutation({mutationFn:async()=>{
@@ -74,6 +86,11 @@ export function AdminMockInterviews(){
     const tone=key==="booked"||key.startsWith("booked (")?"border-blue-200 bg-blue-50 text-blue-800":key==="completed"||key==="passed"?"border-emerald-200 bg-emerald-50 text-emerald-800":key.includes("pending")||key.includes("dnp")||key.includes("rescheduled")?"border-amber-200 bg-amber-50 text-amber-800":key.includes("closed")||key.includes("cancelled")||key.includes("not interested")?"border-red-200 bg-red-50 text-red-800":"border-border bg-muted text-muted-foreground";
     return <span className={"inline-flex max-w-full rounded-md border px-2 py-1 text-xs font-medium leading-tight "+tone}>{value||"NA"}</span>;
   };
+  // Match the stored Sheet9 schema exactly; widths keep frozen columns aligned.
+  const sheetWidths=[64,240,154,220,190,112,128,128,154,260,128,120,160,260,280,120] as const;
+  const sheetFields=[null,...fields.map(([field])=>field)];
+  const sheetWidth=sheetWidths.reduce((sum,width)=>sum+width,0)+96;
+  const letters="ABCDEFGHIJKLMNOP";
   const metrics=[
     {label:"Candidate records",value:summary?.records,icon:Users,tone:"bg-blue-50 text-blue-700"},
     {label:"Booked calls",value:summary?.booked,icon:CalendarDays,tone:"bg-indigo-50 text-indigo-700"},
@@ -119,25 +136,31 @@ export function AdminMockInterviews(){
         </div>
         {(save.isSuccess||rowSave.isSuccess)&&<p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Candidate changes saved to MongoDB.</p>}
         <div className="overflow-hidden rounded-xl border">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-4 py-3"><div><h3 className="text-sm font-semibold">Candidate directory</h3><p className="text-xs text-muted-foreground">{filtered.length} of {records.length} records · Open Edit for all 15 fields</p></div><label className="flex items-center gap-2 text-xs text-muted-foreground">Rows per page<select className="rounded border bg-background px-2 py-1 text-foreground" value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(0);}}>{[10,25,50,100].map(n=><option key={n} value={n}>{n}</option>)}</select></label></div>
-          <div className="max-h-[580px] overflow-auto"><table className="w-full min-w-[860px] text-left text-sm"><thead className="sticky top-0 z-10 bg-muted text-xs text-muted-foreground"><tr>{["Candidate / contact","Course & intake","Calling status","Interview status","Booked date / time","Data quality","Actions"].map(h=><th key={h} scope="col" className="border-b px-3 py-3 font-medium">{h}</th>)}</tr></thead>
-          <tbody className="divide-y">{filtered.slice(current*pageSize,current*pageSize+pageSize).map(r=><tr key={r.recordId} className="align-middle transition-colors hover:bg-muted/40">
-            <td className="max-w-64 px-3 py-3"><div className="flex items-start gap-2"><span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold text-muted-foreground">{r.name?r.name.trim().slice(0,2).toUpperCase():"NA"}</span><div className="min-w-0 space-y-0.5"><div className="font-medium">{cell(r,"name")}</div><div className="text-xs text-muted-foreground">{cell(r,"phone")}</div><div className="text-xs text-muted-foreground">{r.email?cell(r,"email"):"Email not provided"}</div><div className="text-[10px] text-muted-foreground">#{r.rowNumber-1}</div></div></div></td>
-            <td className="max-w-44 px-3 py-3"><div className="font-medium">{cell(r,"course")}</div><div className="mt-1 text-xs text-muted-foreground">{cell(r,"month")}</div></td>
-            <td className="px-3 py-3"><button type="button" disabled={busy} onClick={()=>{setRowEdit(null);save.reset();setEditing({record:r,field:"callingStatus",value:r.callingStatus});}} className="rounded-md focus-visible:outline focus-visible:outline-2">{pill(r.callingStatus)}</button></td>
-            <td className="max-w-40 px-3 py-3">{pill(r.interviewState)}{r.status&&<div className="mt-1 text-xs">{cell(r,"status")}</div>}</td>
-            <td className="whitespace-nowrap px-3 py-3">{r.date?<><div>{cell(r,"date")}</div><div className="text-xs text-muted-foreground">{cell(r,"timeSlot")}</div></>:<span className="text-xs text-muted-foreground">Date not recorded</span>}</td>
-            <td className="px-3 py-3"><span className="text-xs font-medium text-muted-foreground">{r.missingFields.length} missing</span>{r.issues.length>0&&<p className="mt-1 max-w-32 text-xs text-amber-700" title={r.issues.join(", ")}>{r.issues[0]}{r.issues.length>1?" +"+(r.issues.length-1):""}</p>}</td>
-            <td className="px-3 py-3"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>openRecord(r)} aria-label={"Edit "+(r.name||"candidate "+(r.rowNumber-1))}><Pencil/> Edit</Button></td>
-          </tr>)}</tbody></table>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-4 py-3"><div><h3 className="text-sm font-semibold">Sheet9 · Candidate spreadsheet</h3><p className="text-xs text-muted-foreground">{filtered.length} of {records.length} records · 16 original columns · Scroll horizontally to see all fields</p></div><label className="flex items-center gap-2 text-xs text-muted-foreground">Rows per page<select className="rounded border bg-background px-2 py-1 text-foreground" value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(0);}}>{[10,25,50,100,250,...(records.length>250&&records.length<=500?[records.length]:[])].map(n=><option key={n} value={n}>{n}</option>)}</select></label></div>
+          <div className="flex min-h-11 flex-wrap items-center gap-2 border-b bg-background px-3 py-2 text-xs">
+            <span className="inline-flex min-w-16 items-center justify-center rounded border bg-muted/30 px-2 py-1 font-mono">{editing?letters[fields.findIndex(([key])=>key===editing.field)+1]+editing.record.rowNumber:"A1"}</span>
+            <span className="font-semibold italic text-muted-foreground">fx</span>
+            <span className="min-w-0 flex-1 truncate" title={editing?.value}>{editing?editing.value||"NA":"Click any cell to edit · Enter to save · Esc to cancel"}</span>
+            {editing&&<><Button type="button" size="sm" variant="outline" disabled={save.isPending} onClick={()=>{setEditing(null);save.reset();}}>Cancel</Button><Button type="button" size="sm" disabled={save.isPending||editing.value===editing.record[editing.field]} onClick={()=>save.mutate()}>{save.isPending?"Saving…":"Save cell"}</Button></>}
+          </div>
+          {save.error&&editing&&<p role="alert" className="border-b bg-red-50 px-3 py-2 text-sm text-red-800">{save.error.message} Cancel and reopen the cell after refreshing if the record changed.</p>}
+          <div className="max-h-[640px] overflow-auto overscroll-contain">
+            <table aria-label="Sheet9 candidate spreadsheet" className="table-fixed border-separate border-spacing-0 text-left text-sm" style={{width:sheetWidth,minWidth:sheetWidth}}>
+              <colgroup>{sheetWidths.map((width,i)=><col key={i} style={{width}}/>)}<col style={{width:96}}/></colgroup>
+              <thead className="sticky top-0 z-30">
+                <tr>{SHEET9_HEADERS.map((header,i)=><th key={header} scope="col" className={"h-7 border-b border-r bg-muted text-center text-[11px] font-medium text-muted-foreground "+(i===0?"sticky left-0 z-40":i===1?"sticky left-[64px] z-40 border-r-2":"")}>{letters[i]}</th>)}<th className="border-b bg-muted text-center text-[11px] font-medium text-muted-foreground">—</th></tr>
+                <tr>{SHEET9_HEADERS.map((header,i)=><th key={header} scope="col" className={"border-b border-r bg-emerald-50 px-2 py-2.5 text-xs font-semibold text-emerald-950 dark:bg-emerald-950 dark:text-emerald-100 "+(i===0?"sticky left-0 z-40":i===1?"sticky left-[64px] z-40 border-r-2":"")}>{header}</th>)}<th scope="col" className="border-b bg-emerald-50 px-2 text-xs font-semibold text-emerald-950 dark:bg-emerald-950 dark:text-emerald-100">Actions</th></tr>
+              </thead>
+              <tbody>{filtered.slice(current*pageSize,current*pageSize+pageSize).map(r=><tr key={r.recordId} className="group align-top">
+                <td className="sticky left-0 z-20 border-b border-r bg-muted px-2 py-2 text-center text-xs tabular-nums text-muted-foreground">{r.rowNumber-1}</td>
+                {sheetFields.slice(1).map((field,i)=>field&&<td key={field} className={"border-b border-r bg-background p-0 group-hover:bg-muted/30 "+(i===0?"sticky left-[64px] z-20 border-r-2 font-medium":"")}>{cell(r,field)}</td>)}
+                <td className="border-b bg-background px-2 py-1"><Button type="button" size="sm" variant="ghost" disabled={busy||Boolean(editing)||Boolean(rowEdit)} onClick={()=>openRecord(r)} aria-label={"Edit full record "+(r.name||r.rowNumber-1)}><Pencil/> Edit</Button></td>
+              </tr>)}</tbody>
+            </table>
           {!filtered.length&&<div className="space-y-2 p-12 text-center"><Search className="mx-auto size-7 text-muted-foreground"/><p className="font-medium">{records.length?"No matching candidates":"No imported candidates"}</p><p className="text-sm text-muted-foreground">{records.length?"Try a different search or clear your filters.":"Import Sheet9 to start managing records."}</p><Button type="button" size="sm" variant="outline" onClick={()=>records.length?resetFilters():setShowImport(true)}>{records.length?"Clear filters":"Open import"}</Button></div>}</div>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-xs text-muted-foreground"><span>Showing {filtered.length?current*pageSize+1:0}–{Math.min((current+1)*pageSize,filtered.length)} of {filtered.length}</span><div className="flex items-center gap-2"><Button type="button" size="icon" variant="outline" className="size-8" aria-label="Previous page" disabled={!current} onClick={()=>setPage(current-1)}><ChevronLeft/></Button><span className="tabular-nums">Page {current+1} of {pages}</span><Button type="button" size="icon" variant="outline" className="size-8" aria-label="Next page" disabled={current+1>=pages} onClick={()=>setPage(current+1)}><ChevronRight/></Button></div></div>
         </div>
       </>}
-      <Dialog open={Boolean(editing)} onOpenChange={open=>{if(!open&&!save.isPending)setEditing(null);}}><DialogContent className="max-h-[90dvh] overflow-y-auto">
-        <DialogHeader><DialogTitle>Edit {editing?.field}</DialogTitle><DialogDescription>{editing?.record.name||"Unnamed candidate"} · Record #{editing?editing.record.rowNumber-1:""}</DialogDescription></DialogHeader>
-        {editing&&<form className="space-y-3" onSubmit={e=>{e.preventDefault();save.mutate();}}><textarea aria-label="New field value" className="block w-full rounded-md border bg-background p-3 text-sm" maxLength={2000} disabled={save.isPending} value={editing.value} onChange={e=>setEditing({...editing,value:e.target.value})}/><p className="text-xs text-muted-foreground">Leave blank to clear a value. NA is a display placeholder.</p>{save.error&&<p role="alert" className="text-sm text-red-700">{save.error.message}</p>}<DialogFooter><Button type="button" variant="outline" disabled={save.isPending} onClick={()=>setEditing(null)}>Cancel</Button><Button type="submit" disabled={save.isPending}>{save.isPending?"Saving…":"Save change"}</Button></DialogFooter></form>}
-      </DialogContent></Dialog>
       <Dialog open={Boolean(rowEdit)} onOpenChange={open=>{if(!open&&!rowSave.isPending)setRowEdit(null);}}><DialogContent className="max-h-[90dvh] w-[95vw] max-w-3xl overflow-y-auto p-4 sm:p-6">
         <DialogHeader><DialogTitle>Edit candidate record</DialogTitle><DialogDescription>{rowEdit?.record.name||"Unnamed candidate"} · Record #{rowEdit?rowEdit.record.rowNumber-1:""} · Saved directly to MongoDB</DialogDescription></DialogHeader>
         {rowEdit&&<form className="space-y-5" onSubmit={e=>{e.preventDefault();rowSave.mutate();}}>
