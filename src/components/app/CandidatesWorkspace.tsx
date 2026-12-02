@@ -194,7 +194,7 @@ export function CandidatesWorkspace() {
 
   const pipeline = pipelineQ.isError ? undefined : pipelineQ.data;
   const candidates = pipeline?.candidates ?? EMPTY_CANDIDATES;
-  const tabs = tabsQ.data?.tabs ?? [];
+  const tabs = tabsQ.data ?? [];
   const activeSheet = candidateSheet || pipeline?.sheetNames.candidates || "";
 
   async function refreshAll() {
