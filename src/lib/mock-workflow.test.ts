@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergeMockAssignments, mockWorkflowError, type MockAssignment } from "./mock-workflow";
+import { mergeMockAssignments, mockCandidateAccess, mockWorkflowError, type MockAssignment } from "./mock-workflow";
 
 const eligible:Pick<MockAssignment,"userId"|"name"|"department">[]=[
  {userId:"hr1",name:"HR A",department:"HR"},
@@ -39,5 +39,31 @@ describe("mock interview multi-recipient assignments",()=>{
   }
   expect(mockWorkflowError({id:"be1",role:"member",department:"Backend"},assignments,"Scheduled","Cancelled",["status","cancellationReason"],"Cancelled by candidate")).toBeNull();
   expect(mockWorkflowError({id:"be1",role:"member",department:"Backend"},assignments,"Scheduled","Completed",["status"],"")).not.toBeNull();
+ });
+});
+
+describe("individual candidate sharing",()=>{
+ const actor={id:"hr1",role:"member",department:"HR",active:true};
+ const row=mergeMockAssignments([],["hr1","be1"],eligible,"Instruction","admin",time,{hr1:"view",be1:"edit"});
+ it("allows explicit row access without any sheet grant",()=>{
+  expect(mockCandidateAccess(actor,row,"none",true)).toBe("view");
+  expect(mockCandidateAccess({...actor,id:"be1",department:"Backend"},row,"none",true)).toBe("edit");
+ });
+ it("does not expose unshared rows or legacy assignments through the personal inbox",()=>{
+  expect(mockCandidateAccess({...actor,id:"other"},row,"none",true)).toBe("none");
+  expect(mockCandidateAccess(actor,[],"edit",true)).toBe("none");
+  expect(mockCandidateAccess(actor,mergeMockAssignments([],["hr1"],eligible,"","admin",time),"none",true)).toBe("none");
+ });
+ it("honors explicit viewer restrictions even with a sheet editor grant",()=>{
+  expect(mockCandidateAccess(actor,row,"edit")).toBe("view");
+ });
+ it("denies inactive accounts and revoked individual grants",()=>{
+  expect(mockCandidateAccess({...actor,active:false},row,"edit")).toBe("none");
+  expect(mockCandidateAccess(actor,row.filter(a=>a.userId!=="hr1"),"none")).toBe("none");
+ });
+ it("preserves legacy whole-sheet access without silently creating individual grants",()=>{
+  const old=mergeMockAssignments([],["hr1"],eligible,"","admin",time);
+  expect(mockCandidateAccess(actor,old,"edit")).toBe("edit");
+  expect(mockCandidateAccess(actor,old,"none")).toBe("none");
  });
 });
