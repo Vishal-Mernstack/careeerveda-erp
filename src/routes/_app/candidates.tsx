@@ -10,7 +10,7 @@ import { getMyMockSheetAccess } from "@/lib/backend/mock-access";
 
 export const Route = createFileRoute("/_app/candidates")({
   beforeLoad: async ({ context }) => {
-    if (context.profile.role !== "admin" && !context.profile.navPermissions.candidates) {
+    if (context.profile.role !== "admin") {
       const {access}=await getMyMockSheetAccess();
       if(access==="none")throw redirect({to:"/app"});
     }
@@ -22,12 +22,12 @@ function CandidateSourceWorkspace() {
   const profile=useSessionProfile();
   const [legacy,setLegacy]=useState(false);
   const [companyMode,setCompanyMode]=useState(false);
-  const existingAccess=profile.role==="admin"||profile.navPermissions.candidates;
+  const existingAccess=profile.role==="admin";
   const q=useQuery({queryKey:["mock-sheet-access",profile.id],queryFn:()=>getMyMockSheetAccess(),enabled:profile.role!=="admin",refetchInterval:15000,staleTime:0});
   const sheetAccess=profile.role==="admin"||(!q.error&&!!q.data&&q.data.access!=="none");
   if(!sheetAccess){
     if(q.isLoading)return <p className="text-sm text-muted-foreground">Checking spreadsheet access…</p>;
-    return existingAccess?<CandidatesWorkspace/>:<p className="text-sm text-muted-foreground">You do not currently have access to this spreadsheet. Contact an admin.</p>;
+    return <p className="text-sm text-muted-foreground">You do not currently have access to this spreadsheet. Contact an admin.</p>;
   }
   return <div className="min-w-0 max-w-full space-y-4">
     <div><h1 className="text-2xl font-semibold">Candidates</h1><p className="text-sm text-slate-500">Manage candidate profiles, interview assignments and application sharing.</p></div>
