@@ -89,6 +89,8 @@ export function AppShell() {
     qc.removeQueries({queryKey:["company-applications"]});
     await qc.cancelQueries({queryKey:["student-profile"]});
     await qc.cancelQueries({queryKey:["students"]});
+    await qc.cancelQueries({queryKey:["student-source-options"]});
+    qc.removeQueries({queryKey:["student-source-options"]});
     qc.removeQueries({queryKey:["student-profile"]});
     qc.removeQueries({queryKey:["students"]});
     await router.invalidate();
