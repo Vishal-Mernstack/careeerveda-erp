@@ -21,6 +21,6 @@ export async function logActivity(input: ActivityInput) {
       createdAt: new Date(),
     });
   } catch (e) {
-    console.warn("[activity log]", e);
+    console.warn("[activity log]",e instanceof Error?e.name:"UnknownError");
   }
 }
