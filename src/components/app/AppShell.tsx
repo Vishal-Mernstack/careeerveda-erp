@@ -73,7 +73,7 @@ export function AppShell() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const nav = (profile.role === "admin" ? adminNav : memberNav).filter(
     (item) =>
-      (!item.permission || profile.navPermissions?.[item.permission]) &&
+      (!item.permission || profile.navPermissions?.[item.permission] || (item.to==="/candidates"&&sheetShared)) &&
       (!item.show || item.show(profile) || (item.to==="/hr-interviews"&&sheetShared)),
   );
 
