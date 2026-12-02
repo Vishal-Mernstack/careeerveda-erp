@@ -21,14 +21,15 @@ export function mockWorkflowError(actor:Actor,assignments:MockAssignment[],befor
     if(!MOCK_OUTCOMES.some(value=>statusKey(value)===next))return "Select a valid interview outcome.";
     if(cancelled(afterStatus)&&!backend)return "Only the assigned Backend member can cancel this interview.";
     if(!cancelled(afterStatus)&&!hr)return "Only the assigned HR member can record a non-cancelled interview outcome.";
+    if(cancelled(beforeStatus)&&!cancelled(afterStatus))return "Ask an admin to reopen a cancelled interview.";
   }
   if(protectedFields.includes("cancellationReason")){
     if(cancelled(afterStatus)?!backend:!hr)return cancelled(afterStatus)?"Cancellation reason must be entered by assigned Backend.":"Pending reason must be entered by assigned HR.";
-    if(!cancelled(afterStatus)&&statusKey(afterStatus)!=="pending")return "Set the interview status to Pending or Cancelled before entering a reason.";
+    if(!cancelled(afterStatus)&&statusKey(afterStatus)!=="pending"&&reason.trim())return "Set the interview status to Pending or Cancelled before entering a reason.";
   }
-  if(protectedFields.includes("status")&&(cancelled(afterStatus)||statusKey(afterStatus)==="pending")){
+  if((protectedFields.includes("status")||protectedFields.includes("cancellationReason"))&&(cancelled(afterStatus)||statusKey(afterStatus)==="pending")){
     if(!reason.trim()||/^(na|n\/a|[-—–])$/i.test(reason.trim()))return "Enter the pending or cancellation reason together with the status.";
-    if(statusKey(beforeStatus)!==statusKey(afterStatus)&&!protectedFields.includes("cancellationReason"))return "Enter a new reason for this changed outcome using Edit record.";
+    if(protectedFields.includes("status")&&statusKey(beforeStatus)!==statusKey(afterStatus)&&!protectedFields.includes("cancellationReason"))return "Enter a new reason for this changed outcome using Edit record.";
   }
   return null;
 }
