@@ -1,3 +1,4 @@
+import {useEffect} from "react";
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import {
   LayoutDashboard,
@@ -15,7 +16,7 @@ import {
   CalendarCheck2,
   Building2,
 } from "lucide-react";
-import { logoutFn } from "@/lib/backend/auth";
+import { logoutFn, getSessionProfile } from "@/lib/backend/auth";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getMyMockSheetAccess } from "@/lib/backend/mock-access";
 import { Button } from "@/components/ui/button";
@@ -67,6 +68,13 @@ const memberNav: NavItem[] = [
 export function AppShell() {
   const profile = useSessionProfile();
   const qc=useQueryClient();
+  const sessionCheck=useQuery({queryKey:["session-recheck",profile.id],queryFn:()=>getSessionProfile(),refetchInterval:30000,refetchOnWindowFocus:"always",refetchOnMount:"always",retry:false,staleTime:0});
+  const current=sessionCheck.data;
+  const invalidSession=sessionCheck.isSuccess&&(!current?.active||current.id!==profile.id||current.role!==profile.role||current.department!==profile.department||current.email!==profile.email||JSON.stringify(current.navPermissions)!==JSON.stringify(profile.navPermissions));
+  useEffect(()=>{
+    if(!invalidSession)return;
+    void qc.cancelQueries().finally(()=>{qc.clear();window.location.replace("/");});
+  },[invalidSession,qc]);
   const mockAccess=useQuery({queryKey:["mock-sheet-access",profile.id],queryFn:()=>getMyMockSheetAccess(),enabled:profile.role!=="admin",refetchInterval:15000,staleTime:0});
   const sheetShared=!mockAccess.error&&!!mockAccess.data&&mockAccess.data.access!=="none";
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -85,6 +93,7 @@ export function AppShell() {
     window.location.replace("/login");
   }
 
+  if(invalidSession)return <p role="status" className="p-6 text-sm">Session changed. Reopening your workspace…</p>;
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <div className="flex min-h-screen">
