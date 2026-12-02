@@ -1,7 +1,7 @@
 import { createStart, createCsrfMiddleware, createMiddleware } from "@tanstack/react-start";
 
 import { renderErrorPage } from "./lib/error-page";
-import { AppError, assertBodySize, assertSameOrigin } from "./lib/backend/security";
+import { AppError, assertActualBodySize, assertSameOrigin } from "./lib/backend/security";
 
 const errorMiddleware = createMiddleware().server(async ({ next }) => {
   try {
@@ -12,7 +12,7 @@ const errorMiddleware = createMiddleware().server(async ({ next }) => {
     if (error != null && typeof error === "object" && "statusCode" in error) {
       throw error;
     }
-    console.error(error);
+    console.error("[request]",error instanceof Error?error.name:"UnknownError");
     return new Response(renderErrorPage(), {
       status: 500,
       headers: { "content-type": "text/html; charset=utf-8" },
@@ -22,8 +22,8 @@ const errorMiddleware = createMiddleware().server(async ({ next }) => {
 
 // Reject cross-site state changes and oversized bodies before any handler runs.
 const requestGuardMiddleware = createMiddleware().server(async ({ next, request }) => {
-  assertSameOrigin(request);
-  assertBodySize(request);
+  if (["POST","PUT","PATCH","DELETE"].includes(request.method.toUpperCase()))assertSameOrigin(request);
+  await assertActualBodySize(request);
   return next();
 });
 
