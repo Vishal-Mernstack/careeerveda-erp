@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { normalizeSheetText, normalizePhone } from "@/lib/sheet-quality";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, CalendarDays, Mail, Phone, RefreshCw, Search, Users } from "lucide-react";
+import { StudentProfile } from "@/components/app/StudentProfile";
+import { useSessionProfile } from "@/lib/auth/session-context";
 import { getCustomers } from "@/lib/backend/sheets";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -42,8 +44,10 @@ function Stat({ label, value, hint }: { label: string; value: number | string; h
 
 export function CustomersWorkspace() {
   const qc = useQueryClient();
+  const profile=useSessionProfile();
+  const [selectedStudent,setSelectedStudent]=useState<Customer|null>(null);
   const studentsQ = useQuery({
-    queryKey: ["students"],
+    queryKey: ["students",profile.id],
     queryFn: () => getCustomers(),
     // The spreadsheet can be edited outside this portal, so keep the view live.
     refetchOnWindowFocus: true,
@@ -55,7 +59,7 @@ export function CustomersWorkspace() {
   const [month, setMonth] = useState("all");
   const [sheet, setSheet] = useState("all");
 
-  const overview = studentsQ.data;
+  const overview = studentsQ.error?undefined:studentsQ.data;
   const students = useMemo(() => overview?.students ?? [], [overview]);
   const sheets = useMemo(() => overview?.sheetNames ?? [], [overview]);
 
@@ -109,7 +113,7 @@ export function CustomersWorkspace() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-950">students</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-950">Students</h1>
           <p className="text-sm text-slate-500">
             Live customer records from the{" "}
             <span className="font-medium text-slate-700">
@@ -134,7 +138,7 @@ export function CustomersWorkspace() {
 
       <Card className="border-slate-200 shadow-none">
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-          <CardTitle className="text-base">Customer records</CardTitle>
+          <div><CardTitle className="text-base">Student directory</CardTitle><p className="mt-1 text-xs text-muted-foreground">Search a student by name, phone or email and open their Student 360 profile to check company interview alignment and mock feedback.</p></div>
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
             Showing {filtered.length} of {students.length}
           </div>
@@ -150,7 +154,7 @@ export function CustomersWorkspace() {
                   className="pl-8"
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Name, email, phone..."
+                  placeholder="Enter student name, email or phone..."
                 />
               </div>
             </div>
@@ -227,6 +231,7 @@ export function CustomersWorkspace() {
             </div>
           ) : null}
 
+          {profile.role==="admin"&&search.trim()&&filtered.length===1&&<div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/20 p-3"><div><p className="text-sm font-medium">{filtered[0]?.name||"Matching student"}</p><p className="text-xs text-muted-foreground">One matching student. Open the profile to see interviews and feedback.</p></div><Button onClick={()=>setSelectedStudent(filtered[0]??null)}>View student profile</Button></div>}
           {filtered.length ? (
             <div className="overflow-x-auto rounded-md border border-slate-200">
               <Table>
@@ -239,6 +244,7 @@ export function CustomersWorkspace() {
                     <TableHead>Course</TableHead>
                     <TableHead>Month</TableHead>
                     <TableHead className="text-right">Sheet row</TableHead>
+                    {profile.role==="admin"&&<TableHead>Student 360</TableHead>}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -304,6 +310,7 @@ export function CustomersWorkspace() {
                       <TableCell className="text-right text-xs text-slate-400">
                         {item.rowNumber}
                       </TableCell>
+                      {profile.role==="admin"&&<TableCell><Button size="sm" variant="outline" onClick={()=>setSelectedStudent(item)}>View profile</Button></TableCell>}
                     </TableRow>
                   ))}
                 </TableBody>
@@ -312,6 +319,7 @@ export function CustomersWorkspace() {
           ) : null}
         </CardContent>
       </Card>
+      <StudentProfile student={selectedStudent} onClose={()=>setSelectedStudent(null)}/>
     </div>
   );
 }
