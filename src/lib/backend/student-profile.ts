@@ -50,6 +50,7 @@ async function sheetDetails(student:StudentIdentity){
   // Only recognized candidate headers; never infer identity from unrelated tabs.
   const map=detectMockColumns(table.headers);
   if(map.name===undefined||(map.phone===undefined&&map.email===undefined))continue;
+  if(source===discovery.names.applications||source===discovery.names.companies||source===discovery.names.reschedules||source===discovery.names.assignments)continue;
   for(const row of table.rows){
    const get=(field:keyof typeof map)=>clean(row.values[map[field]??-1]??"");
    const identity={name:get("name"),phone:get("phone"),email:get("email")};
@@ -62,14 +63,16 @@ async function sheetDetails(student:StudentIdentity){
    mocks.push({key:"sheet:"+source+":"+row.rowNumber,...identity,date,time:get("timeSlot"),status,feedback,reason:get("cancellationReason"),interviewer,score,cvReceived:get("cvReceived"),source:"Google Sheets · "+source,match});
   }
  }
- const verifiedIds=new Set(master.filter(r=>r.match==="verified"&&!master.some(other=>other.id===r.id&&studentIdentityMatch(r.identity,other.identity)==="none")).map(r=>r.id));
+ const idMatches=new Map<string,typeof master>();
+ for(const row of master){const matches=idMatches.get(row.id)??[];matches.push(row);idMatches.set(row.id,matches);}
+ const verifiedIds=new Set([...idMatches.entries()].filter(([,rows])=>rows.some(r=>r.match==="verified")&&rows.every(r=>r.match!=="none")).map(([id])=>id));
  const placements:Placement[]=[];
  if(!existing.has(discovery.names.applications))warnings.push("Company application sheet was not found.");
  else{
   try{
    const table=await readSheetRows(null,discovery.names.applications);
    const nameCol=col(table.headers,"Candidate Name","Student Name","Name"),companyCol=col(table.headers,"Company Name","Company");
-   if(nameCol<0||companyCol<0||col(table.headers,"Interview Stage","Stage","Interview Date","Call Status")<0&&["Interview Stage","Stage","Interview Date","Call Status"].every(label=>col(table.headers,label)<0)){
+   if(nameCol<0||companyCol<0||["Interview Stage","Stage","Interview Date","Call Status"].every(label=>col(table.headers,label)<0)){
     warnings.push("Company application sheet headers could not be recognized.");
    }else{
     for(const row of table.rows){
@@ -82,7 +85,7 @@ async function sheetDetails(student:StudentIdentity){
      // A candidate ID can establish identity only if verified in the master.
      if(candidateId){
       if(verifiedIds.has(candidateId)&&(!identity.email&&!identity.phone||match!=="none"))match="verified";
-      else if(master.some(r=>r.id===candidateId&&r.match==="none"))continue;
+      else if(idMatches.get(candidateId)?.some(r=>r.match==="none"))continue;
      }
      if(match==="none")continue;
      placements.push({key:"application:"+row.rowNumber,company,stage:read("Interview Stage","Stage","Interview Status","Status"),date:read("Interview Date","Scheduled Date"),time:read("Interview Time","Time slot"),interviewer:read("Interviewer","HR Interviewer"),feedback:read("Call Feedback","Interview Feedback"),nextAction:read("Next Action","Next Step"),source:"Google Sheets · "+table.sheetName,match,name});
