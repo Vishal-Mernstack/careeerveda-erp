@@ -49,7 +49,7 @@ describe("individual candidate sharing",()=>{
   expect(mockCandidateAccess(actor,row,"none",true)).toBe("view");
   expect(mockCandidateAccess({...actor,id:"be1",department:"Backend"},row,"none",true)).toBe("edit");
  });
- it("does not expose unshared rows or legacy assignments through the personal inbox",()=>{
+ it("does not expose unshared rows or unauthorized legacy assignments through the personal inbox",()=>{
   expect(mockCandidateAccess({...actor,id:"other"},row,"none",true)).toBe("none");
   expect(mockCandidateAccess(actor,[],"edit",true)).toBe("none");
   expect(mockCandidateAccess(actor,mergeMockAssignments([],["hr1"],eligible,"","admin",time),"none",true)).toBe("none");
@@ -64,6 +64,10 @@ describe("individual candidate sharing",()=>{
  it("preserves legacy whole-sheet access without silently creating individual grants",()=>{
   const old=mergeMockAssignments([],["hr1"],eligible,"","admin",time);
   expect(mockCandidateAccess(actor,old,"edit")).toBe("edit");
+  expect(mockCandidateAccess(actor,old,"edit",true)).toBe("edit");
+  expect(mockCandidateAccess(actor,old,"view",true)).toBe("view");
+  expect(mockCandidateAccess(actor,old,"none",true)).toBe("none");
+  expect(mockCandidateAccess({...actor,id:"other"},old,"edit",true)).toBe("none");
   expect(mockCandidateAccess(actor,old,"none")).toBe("none");
  });
 });
