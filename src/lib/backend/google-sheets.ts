@@ -1,5 +1,6 @@
 import { parseMockSheet, resolveMockColumn, mockRowSnapshot, isMissingMockValue, type MockField } from "@/lib/mock-sheet";
-import { parseStudentSource, selectStudentSource, StudentSourceError } from "@/lib/student-source";
+import { getCollection } from "./mongo";
+import { parseStudentSource, selectStudentSource, StudentSourceError, inspectStudentSource } from "@/lib/student-source";
 import { distinctExactRows, matchSheetHeader, normalizeSheetText } from "@/lib/sheet-quality";
 import type { SessionUser } from "./auth";
 
@@ -1198,24 +1199,62 @@ export function customerRecordsFromTable(
   return parseStudentSource(sheetName,table);
 }
 
+type StudentSourceSetting={_id:string;sheetId:number;sheetName:string;updatedBy:string;updatedAt:Date};
+const studentSourceSettings=()=>getCollection<StudentSourceSetting>("crm_student_source_settings");
+async function configuredStudentTab(metadata:Awaited<ReturnType<typeof listSheetTabs>>){
+ const setting=await (await studentSourceSettings()).findOne({_id:metadata.spreadsheetId});
+ if(setting){
+  const tab=metadata.tabs.find(t=>t.sheetId===setting.sheetId);
+  if(!tab)throw new StudentSourceError("The saved student source tab was deleted or is no longer available. Choose the correct source in Student Data Source.");
+  return tab.name;
+ }
+ return selectStudentSource(metadata.tabs);
+}
+async function readStudentOverview(metadata:Awaited<ReturnType<typeof listSheetTabs>>,sheetName:string):Promise<CustomerOverview>{
+ const [table]=await readSheetTables([sheetName],null);
+ if(!table)throw new StudentSourceError("The selected student source could not be read.");
+ return {spreadsheetId:metadata.spreadsheetId,spreadsheetTitle:metadata.spreadsheetTitle,sheetNames:[sheetName],headers:table.headers,students:customerRecordsFromTable(sheetName,table),generatedAt:new Date().toISOString()};
+}
 export async function getCustomerRecords(): Promise<CustomerOverview> {
-  return withFriendlyError(async () => {
-    // Resolve the real tab against fresh workbook metadata on every request.
-    // Do not use pipeline discovery's unrelated matching/fallback tabs.
-    const metadata=await listSheetTabs();
-    const sheetName=selectStudentSource(metadata.tabs);
-    const [table]=await readSheetTables([sheetName],null);
-    if(!table)throw new Error("Sheet7 could not be read. Refresh after checking the connection.");
-    const students=customerRecordsFromTable(sheetName,table);
-    return {
-      spreadsheetId:metadata.spreadsheetId,
-      spreadsheetTitle:metadata.spreadsheetTitle,
-      sheetNames:[sheetName],
-      headers:table.headers,
-      students,
-      generatedAt:new Date().toISOString(),
-    };
-  });
+ return withFriendlyError(async()=>{
+  const metadata=await listSheetTabs();
+  return readStudentOverview(metadata,await configuredStudentTab(metadata));
+ });
+}
+
+/** Explicit admin scan: read only the first 51 rows of each tab. No raw cell values are returned. */
+export async function inspectStudentSourceTabs(){
+ return withFriendlyError(async()=>{
+  const metadata=await listSheetTabs();
+  let selected:string|null=null;
+  try{selected=await configuredStudentTab(metadata);}catch(error){if(!(error instanceof StudentSourceError))throw error;}
+  const options:{name:string;sheetId:number;samplePopulatedRows:number;sampleStudentRows:number;recognizedFields:string[];eligible:boolean}[]=[];
+  const tabs=metadata.tabs.filter((t):t is SheetTab&{sheetId:number}=>t.sheetId!==null);
+  for(let i=0;i<tabs.length;i+=15){
+   const batch=tabs.slice(i,i+15);
+   const tables=await readSheetTables(batch.map(t=>t.name),50);
+   for(const [j,tab] of batch.entries()){
+    const table=tables[j]??{headers:[],rows:[]};
+    const d=inspectStudentSource(table);
+    let sampleStudentRows=0;
+    try{sampleStudentRows=customerRecordsFromTable(tab.name,table).length;}catch(error){if(!(error instanceof StudentSourceError))throw error;}
+    options.push({name:tab.name,sheetId:tab.sheetId,samplePopulatedRows:d.populatedRows,sampleStudentRows,recognizedFields:d.recognizedFields,eligible:sampleStudentRows>0});
+   }
+  }
+  return {workbook:metadata.spreadsheetTitle,selected,options};
+ });
+}
+/** Validate the complete source before saving a workbook-scoped tab ID. */
+export async function configureStudentSource(sheetId:number,actorId:string){
+ return withFriendlyError(async()=>{
+  const metadata=await listSheetTabs();
+  const tab=metadata.tabs.find(t=>t.sheetId===sheetId);
+  if(!tab)throw new StudentSourceError("The selected tab was not found in the connected workbook.");
+  const result=await readStudentOverview(metadata,tab.name);
+  if(!result.students.some(r=>r.name&&(r.email||r.phone)))throw new StudentSourceError("The selected tab has no recognizable student records with contact details. Source not changed.");
+  await (await studentSourceSettings()).updateOne({_id:metadata.spreadsheetId},{$set:{sheetId,sheetName:tab.name,updatedBy:actorId,updatedAt:new Date()}},{upsert:true});
+  return {sheetName:tab.name,count:result.students.length,workbook:metadata.spreadsheetTitle};
+ });
 }
 
 export type PipelineSyncResult = {
