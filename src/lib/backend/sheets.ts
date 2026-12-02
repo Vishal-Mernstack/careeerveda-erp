@@ -69,6 +69,7 @@ export const listGoogleSheetsTabs = createServerFn({ method: "GET" })
   .handler(
     withSecurity(async ({ context }: { context: SheetsContext }) => {
       const profile = await requireSheetsUser(context);
+        assertAdmin(profile);
       assertNavPermission(profile, "sheets");
       return listSheetTabs();
     }),
@@ -80,6 +81,7 @@ export const listCandidateSourceSheets = createServerFn({ method: "GET" })
   .handler(
     withSecurity(async ({ context }: { context: SheetsContext }) => {
       const profile = await requireSheetsUser(context);
+        assertAdmin(profile);
       assertNavPermission(profile, "sheets");
       return listCandidateSourceTabs();
     }),
@@ -90,6 +92,7 @@ export const getGoogleSheetsStatus = createServerFn({ method: "GET" })
   .handler(
     withSecurity(async ({ context }: { context: SheetsContext }) => {
       const profile = await requireSheetsUser(context);
+        assertAdmin(profile);
       assertNavPermission(profile, "sheets");
       return getSheetsStatus();
     }),
@@ -108,6 +111,7 @@ export const testGoogleSheetsConnection = createServerFn({ method: "POST" })
         data: { sheetName?: string | undefined };
       }) => {
         const profile = await requireSheetsUser(context);
+        assertAdmin(profile);
         assertNavPermission(profile, "sheets");
         const sheetName = await resolveSheetName(data.sheetName);
         const result = await testSheetsConnection(sheetName);
@@ -219,6 +223,7 @@ export const updateGoogleSheetRow = createServerFn({ method: "POST" })
         data: { rowNumber: number; values: string[]; sheetName?: string | undefined };
       }) => {
         const profile = await requireSheetsUser(context);
+        assertAdmin(profile);
         const sheetName = await resolveSheetName(data.sheetName);
         // Row-level sharing permission is enforced for every caller; admins
         // bypass by role only.
@@ -266,6 +271,7 @@ export const updateApplicationFeedbackSheet = createServerFn({ method: "POST" })
         };
       }) => {
         const profile = await requireSheetsUser(context);
+        assertAdmin(profile);
         const sheetName = await resolveSheetName(data.sheetName);
         await assertCanUpdateApplicationRow(profile, {
           rowNumber: data.rowNumber,
@@ -305,6 +311,7 @@ export const getCandidatesPipeline = createServerFn({ method: "GET" })
         data?: { sheetName?: string | undefined } | undefined;
       }) => {
         const profile = await requireSheetsUser(context);
+        assertAdmin(profile);
         const sheetName = await resolveSheetName(data?.sheetName);
         return getVisibleCandidatePipeline(profile, sheetName);
       },
