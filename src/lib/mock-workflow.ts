@@ -1,7 +1,7 @@
 import type { MockField } from "./mock-sheet";
 
 export type WorkflowDepartment="HR"|"Backend";
-export type MockAssignment={userId:string;name:string;department:WorkflowDepartment;assignedBy:string;assignedAt:string;message?:string;messageUpdatedAt?:string;messageUpdatedBy?:string};
+export type MockAssignment={userId:string;name:string;department:string|null;permission?:"view"|"edit";assignedBy:string;assignedAt:string;message?:string;messageUpdatedAt?:string;messageUpdatedBy?:string};
 export const MOCK_OUTCOMES=["Scheduled","Completed","Pending","Cancelled","Rescheduled","No show"] as const;
 type Actor={id:string;role:string;department:string|null};
 const statusKey=(value:string)=>value.trim().toLowerCase();
@@ -43,6 +43,7 @@ export function mergeMockAssignments(
   message:string,
   actorId:string,
   now:string,
+  permissions?:Record<string,"view"|"edit">,
 ):MockAssignment[]{
   const old=new Map(previous.map(a=>[a.userId,a]));
   const available=new Map(eligible.map(a=>[a.userId,a]));
@@ -50,8 +51,19 @@ export function mergeMockAssignments(
   return [...new Set(selectedIds)].map(id=>{
     const existing=old.get(id);
     const member=available.get(id);
-    if(!member&&(!existing||note))throw new Error("Each new or messaged recipient must be an active HR or Backend editor.");
-    const assignment=existing?{...existing,...(member??{})}:{...member!,assignedBy:actorId,assignedAt:now};
+    if(!member&&(!existing||note))throw new Error("Each new or messaged recipient must be an active eligible employee.");
+    const assignment:MockAssignment=existing?{...existing,...(member??{})}:{...member!,assignedBy:actorId,assignedAt:now};
+    if(permissions?.[id])assignment.permission=permissions[id];
     return note?{...assignment,message:note,messageUpdatedAt:now,messageUpdatedBy:actorId}:assignment;
   });
+}
+
+/** Explicit row grants are independent of sheet grants. Old assignments without
+ * a permission remain sheet-only until an admin explicitly saves a row grant. */
+export function mockCandidateAccess(actor:Actor & {active?:boolean},assignments:MockAssignment[],sheetAccess:"admin"|"edit"|"view"|"none",sharedOnly=false):"admin"|"edit"|"view"|"none"{
+  if(actor.active===false)return "none";
+  if(actor.role==="admin")return "admin";
+  const permission=assignments.find(a=>a.userId===actor.id)?.permission;
+  if(permission==="view"||permission==="edit")return permission;
+  return sharedOnly?"none":sheetAccess==="edit"||sheetAccess==="view"?sheetAccess:"none";
 }
