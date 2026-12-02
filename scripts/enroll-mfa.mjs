@@ -25,7 +25,7 @@ try{
  const code=(await rl.question("Enter the current six-digit authenticator code: ")).trim();
  const step=matchTotp(secret,code);
  if(step===null)throw new Error("Incorrect or expired code; no account changes made");
- const result=await users.updateOne({_id:user._id,updatedAt:user.updatedAt,passwordHash:user.passwordHash},{$set:{mfaSecretEncrypted:encryptTotp(secret,String(user._id),key),mfaLastStep:step,authVersion:randomUUID(),updatedAt:new Date(),requiresPasswordReset:user.requiresPasswordReset===true||!user.authVersion}});
+ const result=await users.updateOne({_id:user._id,updatedAt:user.updatedAt,passwordHash:user.passwordHash},{$set:{mfaSecretEncrypted:encryptTotp(secret,String(user._id),key),mfaLastStep:step,authVersion:randomUUID(),updatedAt:new Date(),requiresPasswordReset:user.requiresPasswordReset===true}});
  if(result.matchedCount!==1)throw new Error("Account changed; retry");
  try{await db.collection("auth_sessions").deleteMany({userId:String(user._id)});}catch{console.warn("Session cleanup incomplete; version change invalidates older sessions.");}
  await db.collection("activity_logs").insertOne({actorId:"local-operator",entityType:"user",entityId:String(user._id),action:"security_mfa_enrolled",details:{replacement:replace},createdAt:new Date()}).catch(()=>console.warn("Enrollment saved; audit insert failed."));
