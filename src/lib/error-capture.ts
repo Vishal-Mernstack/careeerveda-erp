@@ -57,7 +57,9 @@ console.error = (...args: unknown[]) => {
   const expanded = args.map((arg) => {
     if (!isErrorLike(arg)) return arg;
     record(arg);
-    return describeError(arg);
+    // Keep detailed diagnostics local; production logs must not expose DB/HTTP error payloads.
+    const production=typeof process!=="undefined"&&(process.env["NODE_ENV"]==="production"||process.env["VERCEL"]==="1");
+    return production?arg.name+describeStatus(arg):describeError(arg);
   });
   originalConsoleError(...expanded);
 };
