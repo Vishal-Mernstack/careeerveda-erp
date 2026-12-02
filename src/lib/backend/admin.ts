@@ -137,7 +137,7 @@ export const createTeamMember = createServerFn({ method: "POST" })
         context,
       }: {
         context: AuthContext;
-        data: z.infer<ReturnType<typeof memberSchema>>;
+        data: z.infer<typeof memberSchema>;
       }) => {
         const profile = await requireSessionProfile(context);
         assertAdmin(profile);
@@ -192,7 +192,7 @@ export const updateTeamMember = createServerFn({ method: "POST" })
           id: string;
           active: boolean;
           password?: string | undefined;
-        } & z.infer<typeof memberSchema>;
+        } & Omit<z.infer<typeof memberSchema>, "password">;
       }) => {
         const profile = await requireSessionProfile(context);
         assertAdmin(profile);
