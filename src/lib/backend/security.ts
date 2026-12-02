@@ -71,7 +71,14 @@ export function withSecurity<TArgs extends unknown[], TResult>(
       assertProductionSafeConfig();
       return await fn(...args);
     } catch (error) {
-      throw toPublicError(error);
+      const safe=toPublicError(error);
+      // Only log authenticated denials; never capture credentials, payloads, or request headers.
+      const ctx=(args[0] as {context?:{userId?:unknown}}|undefined)?.context;
+      if(safe.status===403&&typeof ctx?.userId==="string"&&/^[a-f0-9]{24}$/i.test(ctx.userId)){
+        const {logActivity}=await import("./activity");
+        await logActivity({actorId:ctx.userId,action:"security_access_denied",entityType:"authorization"});
+      }
+      throw safe;
     }
   };
 }
