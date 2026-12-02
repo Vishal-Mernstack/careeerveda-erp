@@ -138,17 +138,9 @@ function labelsForCandidate(
   );
 }
 
-// Candidate IDs are optional in the sheet. Shares created before the ID
-// columns were removed keep the old CAND-... key, so fall back to the name.
-function shareMatchesCandidate(
-  share: CandidateShareDoc,
-  candidateId: string,
-  candidateName?: string,
-): boolean {
-  if (storedShareKey(share) === key(candidateId)) return true;
-  const name = candidateName?.trim();
-  if (!name) return false;
-  return key(share.candidateName) === key(name);
+// Never authorize a record merely because its display name matches.
+function shareMatchesCandidate(share:CandidateShareDoc,candidateId:string,_candidateName?:string):boolean{
+ return Boolean(candidateId.trim())&&storedShareKey(share)===key(candidateId);
 }
 
 function sharesForCandidate(
@@ -232,6 +224,7 @@ export async function getVisibleCandidatePipeline(
   profile: SessionUser,
   candidateSheetOverride?: string | null,
 ): Promise<CandidateSharingView> {
+  assertAdmin(profile); // Legacy spreadsheets have mutable row identities; employee access uses MongoDB grants.
   const [overview, shares, companyShares] = await Promise.all([
     getPipelineOverview(null, candidateSheetOverride),
     activeShares(),
@@ -270,6 +263,7 @@ export async function assertCanUpdateSheetRow(
   profile: SessionUser,
   { rowNumber, sheetName }: { rowNumber: number; sheetName?: string | null },
 ) {
+  assertAdmin(profile);
   const sheet = sheetName?.trim() || (await discoverPipelineSheets()).names.candidates;
   const identity = await getCandidateRowIdentity(rowNumber, sheet);
   const isCandidateTab =
@@ -288,26 +282,7 @@ export async function assertCanUpdateSheetRow(
   );
 }
 
-export async function assertCanUpdateApplicationRow(
-  profile: SessionUser,
-  { rowNumber, sheetName }: { rowNumber: number; sheetName?: string | null },
-) {
-  if (profile.role === "admin") return;
-  const row = await getApplicationRow(rowNumber, sheetName);
-  if (!row) {
-    throw new AppError("That application row was not found in the applications tab", 404);
-  }
-  let shareKey = row.candidateId ? key(row.candidateId) : "";
-  if (!shareKey && row.candidateName) {
-    const overview = await getPipelineOverview();
-    const candidate = overview.candidates.find((item) => key(item.name) === key(row.candidateName));
-    if (candidate) shareKey = candidateShareKeyFor(candidate, overview.sheetNames.candidates);
-  }
-  if (!shareKey) {
-    throw new AppError("This application is not linked to a shared candidate", 403);
-  }
-  await assertCandidateAccess(profile, shareKey, true, row.candidateName);
-}
+export async function assertCanUpdateApplicationRow(profile:SessionUser,_selection:{rowNumber:number;sheetName?:string|null}){assertAdmin(profile);}
 
 export const getCandidateSharingView = createServerFn({ method: "GET" })
   .middleware([requireAuth])
@@ -322,6 +297,7 @@ export const getCandidateSharingView = createServerFn({ method: "GET" })
         data?: { sheetName?: string | undefined } | undefined;
       }) => {
         const profile = await requireSessionProfile(context);
+        assertAdmin(profile);
         const sheetName = await resolveSheetName(data?.sheetName);
         return getVisibleCandidatePipeline(profile, sheetName);
       },
@@ -578,6 +554,7 @@ export const updateSharedCandidateRow = createServerFn({ method: "POST" })
         data: { rowNumber: number; values: string[]; sheetName?: string | undefined };
       }) => {
         const profile = await requireSessionProfile(context);
+        assertAdmin(profile);
         const sheetName =
           (await resolveSheetName(data.sheetName)) ??
           (await discoverPipelineSheets()).names.candidates;
