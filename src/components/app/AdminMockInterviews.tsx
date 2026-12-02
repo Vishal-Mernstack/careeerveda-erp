@@ -43,7 +43,7 @@ function parseImport(text:string):string[][] {
   const seen=new Set<string>();
   return rows.map((r,i)=>{if(r.slice(16).some(v=>v.trim()))throw new Error("Unexpected populated columns at row "+(i+2));const cells=Array.from({length:16},(_,j)=>(r[j]??"").trim());const serial=cells[0]!;if(!/^[1-9][0-9]{0,8}$/.test(serial)||seen.has(serial)||!(cells[1]||cells[2]||cells[3])||cells.some(v=>v.length>2000))throw new Error("Invalid data or duplicate serial at row "+(i+2));seen.add(serial);return cells;});
 }
-export function AdminMockInterviews(){
+export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"candidates"}={}){
   const qc=useQueryClient();
   const profile=useSessionProfile();
   const isAdmin=profile.role==="admin";
@@ -51,6 +51,8 @@ export function AdminMockInterviews(){
   const [assignmentDepartment,setAssignmentDepartment]=useState<"HR"|"Backend">("HR");
   const [recipient,setRecipient]=useState("");
   const [assignedOnly,setAssignedOnly]=useState(false);
+  const [ownerFilter,setOwnerFilter]=useState("");
+  const [view,setView]=useState<"directory"|"sheet">(mode==="candidates"?"directory":"sheet");
   const recipients=useQuery({queryKey:["mock-sheet-recipients",profile.id],queryFn:()=>listMockSheetRecipients(),enabled:isAdmin&&Boolean(assignment)});
   const assign=useMutation({mutationFn:()=>{
     if(!assignment)throw new Error("Select a candidate");
@@ -108,14 +110,26 @@ export function AdminMockInterviews(){
   useEffect(()=>{if(!canEdit){setEditing(null);setRowEdit(null);}},[canEdit]);
   const records=q.error?[]:q.data?.records??[];
   const invalidDateRange=Boolean((dateRanges.callingFrom&&dateRanges.callingTo&&dateRanges.callingFrom>dateRanges.callingTo)||(dateRanges.interviewFrom&&dateRanges.interviewTo&&dateRanges.interviewFrom>dateRanges.interviewTo));
-  const filtered=records.filter(r=>(!assignedOnly||r.assignments.some(a=>a.userId===profile.id))&&!invalidDateRange&&withinDateRange(r.callingDate,dateRanges.callingFrom,dateRanges.callingTo)&&withinDateRange(r.date,dateRanges.interviewFrom,dateRanges.interviewTo)&&(!missingOnly||r.missingFields.length>0)&&Object.entries(filters).every(([key,value])=>!value||normalizeSheetText(displayMockValue(r[key as keyof typeof filters]))===value)&&(!search.trim()||Object.entries(r).some(([key,v])=>key!=="sourceVersion"&&normalizeSheetText(String(v)).includes(normalizeSheetText(search)))));
+  const owners=[...new Map(records.flatMap(r=>r.assignments.map(a=>[a.userId,a] as const))).values()].sort((a,b)=>a.name.localeCompare(b.name));
+  const assignedCount=records.filter(r=>r.assignments.length>0).length;
+  const myCount=records.filter(r=>r.assignments.some(a=>a.userId===profile.id)).length;
+  const filtered=records.filter(r=>(!ownerFilter||(ownerFilter==="unassigned"?r.assignments.length===0:r.assignments.some(a=>a.userId===ownerFilter)))&&(!assignedOnly||r.assignments.some(a=>a.userId===profile.id))&&!invalidDateRange&&withinDateRange(r.callingDate,dateRanges.callingFrom,dateRanges.callingTo)&&withinDateRange(r.date,dateRanges.interviewFrom,dateRanges.interviewTo)&&(!missingOnly||r.missingFields.length>0)&&Object.entries(filters).every(([key,value])=>!value||normalizeSheetText(displayMockValue(r[key as keyof typeof filters]))===value)&&(!search.trim()||Object.entries(r).some(([key,v])=>key!=="sourceVersion"&&normalizeSheetText(String(v)).includes(normalizeSheetText(search)))));
   const pages=Math.max(1,Math.ceil(filtered.length/pageSize));
   const current=Math.min(page,pages-1);
   const summary=q.data?.summary;
   const busy=save.isPending||rowSave.isPending;
-  const activeFilters=Object.values(filters).filter(Boolean).length+Number(missingOnly)+Number(assignedOnly)+Number(Boolean(dateRanges.callingFrom||dateRanges.callingTo))+Number(Boolean(dateRanges.interviewFrom||dateRanges.interviewTo));
-  const resetFilters=()=>{setFilters({interviewState:"",callingStatus:"",whatsappStatus:"",course:"",month:"",interviewer:"",callingDate:"",date:"",attempt:""});setSearch("");setMissingOnly(false);setAssignedOnly(false);setDateRanges(EMPTY_DATE_RANGES);setPage(0);};
+  const activeFilters=Object.values(filters).filter(Boolean).length+Number(missingOnly)+Number(assignedOnly)+Number(Boolean(ownerFilter))+Number(Boolean(dateRanges.callingFrom||dateRanges.callingTo))+Number(Boolean(dateRanges.interviewFrom||dateRanges.interviewTo));
+  const resetFilters=()=>{setFilters({interviewState:"",callingStatus:"",whatsappStatus:"",course:"",month:"",interviewer:"",callingDate:"",date:"",attempt:""});setSearch("");setMissingOnly(false);setAssignedOnly(false);setOwnerFilter("");setDateRanges(EMPTY_DATE_RANGES);setPage(0);};
   const openRecord=(r:StoredRecord)=>{if(!canEdit)return;setEditing(null);save.reset();rowSave.reset();setRowEdit({record:r,values:Object.fromEntries(fields.map(([field])=>[field,r[field]]))});};
+  const startAssignment=(r:StoredRecord)=>{
+    assign.reset();setAssignment(r);setAssignmentDepartment("HR");setRecipient(r.assignments.find(a=>a.department==="HR")?.userId??"");
+  };
+  const actions=(r:StoredRecord)=><div className="flex flex-wrap items-center gap-1.5">
+    {canEdit&&<Button type="button" size="sm" variant="outline" disabled={busy||Boolean(editing)||Boolean(rowEdit)||Boolean(assignment)} onClick={()=>openRecord(r)} aria-label={"Edit full record "+(r.name||r.rowNumber-1)}><Pencil/> Edit</Button>}
+    {isAdmin&&<Button type="button" size="sm" variant="outline" disabled={busy||Boolean(editing)||Boolean(rowEdit)||Boolean(assignment)||assign.isPending} onClick={()=>startAssignment(r)}>Assign</Button>}
+    {!canEdit&&<span className="text-xs text-muted-foreground">Read only</span>}
+  </div>;
+  const ownerLabels=(r:StoredRecord)=><div className="flex flex-wrap gap-1">{r.assignments.length?r.assignments.map(a=><span key={a.department} className="rounded-md border bg-muted/40 px-2 py-1 text-xs" title={a.department+": "+a.name}>{a.department}: {a.name}</span>):<span className="text-xs text-muted-foreground">Unassigned</span>}</div>;
   const filterLabels:Record<keyof typeof filters,string>={interviewState:"Interview state",callingStatus:"Calling status",whatsappStatus:"WhatsApp status",course:"Course",month:"Intake month",interviewer:"Interviewer",callingDate:"Calling date",date:"Booked interview date",attempt:"Mock attempt"};
   const availableFilters=(Object.keys(filters) as (keyof typeof filters)[]).filter(key=>key==="callingDate"||key==="date"||records.some(r=>Boolean(r[key]))||Boolean(filters[key]));
   const pill=(value:string)=>{
@@ -138,8 +152,8 @@ export function AdminMockInterviews(){
     <CardHeader className="gap-4 border-b p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-2"><CardTitle className="text-xl tracking-tight">Mock interview operations</CardTitle><span className="inline-flex items-center gap-1.5 rounded-full border bg-muted/50 px-2.5 py-1 text-xs text-muted-foreground"><Database className="size-3"/> MongoDB</span></div>
-          <p className="text-sm text-muted-foreground">Manage candidate outreach, interview bookings and feedback in one place.</p>
+          <div className="flex flex-wrap items-center gap-2"><CardTitle className="text-xl tracking-tight">{mode==="candidates"?"Candidate management":"Mock interview operations"}</CardTitle><span className="inline-flex items-center gap-1.5 rounded-full border bg-muted/50 px-2.5 py-1 text-xs text-muted-foreground"><Database className="size-3"/> MongoDB</span></div>
+          <p className="text-sm text-muted-foreground">{mode==="candidates"?"Search, assign and manage candidates. Switch to the spreadsheet to see every original field.":"Manage candidate outreach, interview bookings and feedback in one place."}</p>
           <p className="text-xs text-muted-foreground">{q.data?"Last database read: "+new Date(q.data.generatedAt).toLocaleString():"Sheet9 · Imported records"}{q.data&&!q.error?" · "+(q.data.access==="admin"?"Owner":q.data.access==="edit"?"Editor":"Viewer"):""}{q.isFetching?" · Refreshing…":""}</p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -168,7 +182,11 @@ export function AdminMockInterviews(){
             <Button type="button" variant="outline" aria-expanded={showFilters} onClick={()=>setShowFilters(v=>!v)}><Filter/> Filters{activeFilters?" ("+activeFilters+")":""}</Button>
             {(activeFilters>0||search)&&<Button type="button" variant="ghost" onClick={resetFilters}>Clear all</Button>}
           </div>
-          <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant={assignedOnly?"default":"outline"} onClick={()=>{setAssignedOnly(v=>!v);setPage(0);}}>Assigned to me</Button>{[["","All call statuses"],["booked","Booked"],["pending","Pending"],["NA","No call status"]].map(([value,label])=><Button key={label} type="button" size="sm" variant={filters.callingStatus===normalizeSheetText(value)?"default":"outline"} onClick={()=>{setFilters(prev=>({...prev,callingStatus:normalizeSheetText(value)}));setPage(0);}}>{label}</Button>)}</div>
+          <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant={assignedOnly?"default":"outline"} onClick={()=>{setAssignedOnly(v=>!v);setOwnerFilter("");setPage(0);}}>Assigned to me ({myCount})</Button>{[["","All call statuses"],["booked","Booked"],["pending","Pending"],["NA","No call status"]].map(([value,label])=><Button key={label} type="button" size="sm" variant={filters.callingStatus===normalizeSheetText(value)?"default":"outline"} onClick={()=>{setFilters(prev=>({...prev,callingStatus:normalizeSheetText(value)}));setPage(0);}}>{label}</Button>)}</div>
+          <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-muted/20 p-3">
+            <label className="min-w-48 flex-1 space-y-1 text-xs font-medium">Assigned employee<select className="block h-9 w-full rounded-md border bg-background px-2 text-sm font-normal" value={ownerFilter} onChange={e=>{setOwnerFilter(e.target.value);setAssignedOnly(false);setPage(0);}}><option value="">All employees / unassigned</option><option value="unassigned">Unassigned ({records.length-assignedCount})</option>{owners.map(a=><option key={a.userId} value={a.userId}>{a.name} · {a.department}</option>)}</select></label>
+            <span className="pb-2 text-xs text-muted-foreground">{assignedCount} assigned · {records.length-assignedCount} unassigned</span>
+          </div>
           <div className="grid gap-3 lg:grid-cols-2">
             {([{title:"Calling activity",field:"callingDate",from:"callingFrom",to:"callingTo"},{title:"Interview schedule",field:"date",from:"interviewFrom",to:"interviewTo"}] as const).map(({title,field,from,to})=>{
               const datedCount=filtered.filter(r=>isCalendarDate(r[field])).length;
@@ -188,8 +206,8 @@ export function AdminMockInterviews(){
         </div>
         {(save.isSuccess||rowSave.isSuccess)&&<p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Candidate changes saved to MongoDB.</p>}
         <div className="overflow-hidden rounded-xl border">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-4 py-3"><div><h3 className="text-sm font-semibold">Sheet9 · Candidate spreadsheet</h3><p className="text-xs text-muted-foreground">{filtered.length} of {records.length} records · 16 original columns · Scroll horizontally to see all fields</p></div><label className="flex items-center gap-2 text-xs text-muted-foreground">Rows per page<select className="rounded border bg-background px-2 py-1 text-foreground" value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(0);}}>{[10,25,50,100,250,...(records.length>250&&records.length<=500?[records.length]:[])].map(n=><option key={n} value={n}>{n}</option>)}</select></label></div>
-          <div className="flex min-h-11 flex-wrap items-center gap-2 border-b bg-background px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-4 py-3"><div><h3 className="text-sm font-semibold">{view==="sheet"?"Sheet9 · Candidate spreadsheet":"Candidate directory"}</h3><p className="text-xs text-muted-foreground">{filtered.length} of {records.length} records · {view==="sheet"?"16 original columns · Scroll horizontally":"Candidate details and assigned owners"}</p></div><div className="flex flex-wrap items-center gap-2"><div className="flex rounded-md border bg-background p-0.5"><Button type="button" size="sm" variant={view==="directory"?"default":"ghost"} disabled={Boolean(editing)||busy} onClick={()=>setView("directory")}>Directory</Button><Button type="button" size="sm" variant={view==="sheet"?"default":"ghost"} disabled={Boolean(editing)||busy} onClick={()=>setView("sheet")}>Spreadsheet</Button></div><label className="flex items-center gap-2 text-xs text-muted-foreground">Rows per page<select className="rounded border bg-background px-2 py-1 text-foreground" value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(0);}}>{[10,25,50,100,250,...(records.length>250&&records.length<=500?[records.length]:[])].map(n=><option key={n} value={n}>{n}</option>)}</select></label></div></div>
+          {view==="sheet"?<><div className="flex min-h-11 flex-wrap items-center gap-2 border-b bg-background px-3 py-2 text-xs">
             <span className="inline-flex min-w-16 items-center justify-center rounded border bg-muted/30 px-2 py-1 font-mono">{editing?letters[fields.findIndex(([key])=>key===editing.field)+1]+editing.record.rowNumber:"A1"}</span>
             <span className="font-semibold italic text-muted-foreground">fx</span>
             <span className="min-w-0 flex-1 truncate" title={editing?.value}>{editing?editing.value||"NA":canEdit?"Click any cell to edit · Enter to save · Esc to cancel":"Viewer access · Read only"}</span>
@@ -200,16 +218,23 @@ export function AdminMockInterviews(){
             <table aria-label="Sheet9 candidate spreadsheet" className="table-fixed border-separate border-spacing-0 text-left text-sm" style={{width:sheetWidth,minWidth:sheetWidth}}>
               <colgroup>{sheetWidths.map((width,i)=><col key={i} style={{width}}/>)}<col style={{width:220}}/></colgroup>
               <thead className="sticky top-0 z-30">
-                <tr>{SHEET9_HEADERS.map((header,i)=><th key={header} scope="col" className={"h-7 border-b border-r bg-muted text-center text-[11px] font-medium text-muted-foreground "+(i===0?"sticky left-0 z-40":i===1?"sticky left-[64px] z-40 border-r-2":"")}>{letters[i]}</th>)}<th className="border-b bg-muted text-center text-[11px] font-medium text-muted-foreground">—</th></tr>
-                <tr>{SHEET9_HEADERS.map((header,i)=><th key={header} scope="col" className={"border-b border-r bg-emerald-50 px-2 py-2.5 text-xs font-semibold text-emerald-950 dark:bg-emerald-950 dark:text-emerald-100 "+(i===0?"sticky left-0 z-40":i===1?"sticky left-[64px] z-40 border-r-2":"")}>{header}</th>)}<th scope="col" className="border-b bg-emerald-50 px-2 text-xs font-semibold text-emerald-950 dark:bg-emerald-950 dark:text-emerald-100">Actions</th></tr>
+                <tr>{SHEET9_HEADERS.map((header,i)=><th key={header} scope="col" className={"h-7 border-b border-r bg-muted text-center text-[11px] font-medium text-muted-foreground "+(i===0?"sticky left-0 z-40":i===1?"sticky left-[64px] z-40 border-r-2":"")}>{letters[i]}</th>)}<th className="border-b bg-muted text-center text-[11px] font-medium text-muted-foreground xl:sticky xl:right-0 xl:z-40">—</th></tr>
+                <tr>{SHEET9_HEADERS.map((header,i)=><th key={header} scope="col" className={"border-b border-r bg-emerald-50 px-2 py-2.5 text-xs font-semibold text-emerald-950 dark:bg-emerald-950 dark:text-emerald-100 "+(i===0?"sticky left-0 z-40":i===1?"sticky left-[64px] z-40 border-r-2":"")}>{header}</th>)}<th scope="col" className="border-b bg-emerald-50 px-2 text-xs font-semibold text-emerald-950 dark:bg-emerald-950 dark:text-emerald-100 xl:sticky xl:right-0 xl:z-40 xl:border-l-2">Actions</th></tr>
               </thead>
               <tbody>{filtered.slice(current*pageSize,current*pageSize+pageSize).map(r=><tr key={r.recordId} className="group align-top">
                 <td className="sticky left-0 z-20 border-b border-r bg-muted px-2 py-2 text-center text-xs tabular-nums text-muted-foreground">{r.rowNumber-1}</td>
                 {sheetFields.slice(1).map((field,i)=>field&&<td key={field} className={"border-b border-r bg-background p-0 group-hover:bg-muted/30 "+(i===0?"sticky left-[64px] z-20 border-r-2 font-medium":"")}>{cell(r,field)}</td>)}
-                <td className="border-b bg-background px-2 py-1"><Button type="button" size="sm" variant="ghost" disabled={!canEdit||busy||Boolean(editing)||Boolean(rowEdit)} onClick={()=>openRecord(r)} aria-label={"Edit full record "+(r.name||r.rowNumber-1)}><Pencil/> Edit</Button>{isAdmin&&<Button type="button" size="sm" variant="outline" disabled={busy||Boolean(editing)||Boolean(rowEdit)||assign.isPending} onClick={()=>{assign.reset();setAssignment(r);setAssignmentDepartment("HR");setRecipient(r.assignments.find(a=>a.department==="HR")?.userId??"");}}>Assign</Button>}<div className="space-y-1 py-1 text-xs text-muted-foreground">{r.assignments.map(a=><div key={a.department}>{a.department}: {a.name}</div>)}</div></td>
+                <td className="border-b bg-background px-2 py-1 xl:sticky xl:right-0 xl:z-20 xl:border-l-2">{actions(r)}<div className="mt-1">{ownerLabels(r)}</div></td>
               </tr>)}</tbody>
-            </table>
-          {!filtered.length&&<div className="space-y-2 p-12 text-center"><Search className="mx-auto size-7 text-muted-foreground"/><p className="font-medium">{records.length?"No matching candidates":"No imported candidates"}</p><p className="text-sm text-muted-foreground">{records.length?"Try a different search or clear your filters.":"Import Sheet9 to start managing records."}</p>{(records.length>0||isAdmin)&&<Button type="button" size="sm" variant="outline" onClick={()=>records.length?resetFilters():setShowImport(true)}>{records.length?"Clear filters":"Open import"}</Button>}</div>}</div>
+            </table></div></>:<div className="divide-y">
+            {filtered.slice(current*pageSize,current*pageSize+pageSize).map(r=><article key={r.recordId} className="grid min-w-0 gap-3 p-4 hover:bg-muted/20 sm:grid-cols-2 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]">
+              <div className="min-w-0 space-y-1"><div className="flex items-center gap-2"><span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold">{r.name?r.name.slice(0,2).toUpperCase():"NA"}</span><div className="min-w-0"><p className="break-words text-sm font-semibold">{r.name||"Unnamed candidate"}</p><p className="text-xs text-muted-foreground">#{r.rowNumber-1} · {r.phone||"Phone NA"}</p></div></div><p className="break-all text-xs text-muted-foreground">{r.email||"Email not recorded"}</p><p className="text-xs">{r.course||"Course NA"} · {r.month||"Month NA"}</p></div>
+              <div className="min-w-0 space-y-1.5"><p className="text-xs font-medium text-muted-foreground">Calling activity</p>{pill(r.callingStatus)}<p className="text-xs">{r.callingDate||"Date not recorded"}</p>{r.callingRemark&&<p className="line-clamp-2 break-words text-xs text-muted-foreground" title={r.callingRemark}>{r.callingRemark}</p>}</div>
+              <div className="min-w-0 space-y-1.5"><p className="text-xs font-medium text-muted-foreground">Interview</p>{pill(r.status||r.interviewState)}<p className="text-xs">{r.date||"Date not recorded"}{r.timeSlot?" · "+r.timeSlot:""}</p>{r.cancellationReason&&<p className="line-clamp-2 break-words text-xs text-muted-foreground" title={r.cancellationReason}>{r.cancellationReason}</p>}</div>
+              <div className="min-w-0 space-y-2"><p className="text-xs font-medium text-muted-foreground">Assigned owners</p>{ownerLabels(r)}{actions(r)}</div>
+            </article>)}
+          </div>}
+          {!filtered.length&&<div className="space-y-2 p-12 text-center"><Search className="mx-auto size-7 text-muted-foreground"/><p className="font-medium">{records.length?"No matching candidates":"No imported candidates"}</p><p className="text-sm text-muted-foreground">{records.length?"Try a different search or clear your filters.":"Import Sheet9 to start managing records."}</p>{(records.length>0||isAdmin)&&<Button type="button" size="sm" variant="outline" onClick={()=>records.length?resetFilters():setShowImport(true)}>{records.length?"Clear filters":"Open import"}</Button>}</div>}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-xs text-muted-foreground"><span>Showing {filtered.length?current*pageSize+1:0}–{Math.min((current+1)*pageSize,filtered.length)} of {filtered.length}</span><div className="flex items-center gap-2"><Button type="button" size="icon" variant="outline" className="size-8" aria-label="Previous page" disabled={!current} onClick={()=>setPage(current-1)}><ChevronLeft/></Button><span className="tabular-nums">Page {current+1} of {pages}</span><Button type="button" size="icon" variant="outline" className="size-8" aria-label="Next page" disabled={current+1>=pages} onClick={()=>setPage(current+1)}><ChevronRight/></Button></div></div>
         </div>
       </>}
