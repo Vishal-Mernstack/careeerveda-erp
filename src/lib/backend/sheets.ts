@@ -10,7 +10,6 @@ import {
 import {
   appendSheetRow,
   createPipelineSheet,
-  getCustomerRecords,
   inspectStudentSourceTabs,
   configureStudentSource,
   getSheetsStatus,
@@ -31,6 +30,7 @@ import {
   sheetNameGuard,
   withSecurity,
 } from "./security";
+import { readMongoStudentDirectory } from "./students-mongo";
 import { StudentSourceError } from "@/lib/student-source";
 import { assertAdmin, assertNavPermission } from "./guards";
 
@@ -318,7 +318,7 @@ export const getCustomers = createServerFn({ method: "GET" })
       const profile = await requireSheetsUser(context);
         assertAdmin(profile);
       assertNavPermission(profile, "sheets");
-      try{return await getCustomerRecords();}catch(error){if(error instanceof StudentSourceError)throw new AppError(error.message,422);throw error;}
+      return readMongoStudentDirectory();
     }),
   );
 
