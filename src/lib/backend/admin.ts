@@ -234,9 +234,10 @@ export const updateTeamMember = createServerFn({ method: "POST" })
           update.passwordHash=await bcrypt.hash(data.password,12);
           update.authVersion=crypto.randomUUID();
         }
-        const sensitiveChange=Boolean(data.password)||target.email!==email||target.role!==data.role||target.department!==data.department||(target.active!==false)!==data.active||Boolean(data.navPermissions);
+        const navChanged=Boolean(data.navPermissions)&&JSON.stringify(normalizeNavPermissions(data.navPermissions))!==JSON.stringify(normalizeNavPermissions(target.navPermissions));
+        const sensitiveChange=Boolean(data.password)||target.email!==email||target.role!==data.role||target.department!==data.department||(target.active!==false)!==data.active||navChanged;
         // Existing seeded accounts remain blocked until a password is actually reset.
-        if(sensitiveChange&&(target.authVersion||data.password))update.authVersion=crypto.randomUUID();
+        if(sensitiveChange&&(target.authVersion||data.password||(!target.__seedTag&&!/@simplesystem\.local$/i.test(target.email))))update.authVersion=crypto.randomUUID();
         await users.createIndex({email:1},{unique:true});
         const changed=await users.updateOne({_id:targetId,updatedAt:target.updatedAt},{$set:update});
         if(!changed.matchedCount)throw new AppError("Account changed; refresh and retry",409);
