@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { memberPassword } from "@/lib/member-password";
 import { APP_ROLES, DEPARTMENTS, normalizeNavPermissions, todayIsoDate } from "@/lib/domain";
-import { requireAuth, requireSessionProfile, type UserDoc } from "./auth";
+import { requireAuth, requireSessionProfile, needsCredentialRotation, type UserDoc } from "./auth";
 import { logActivity } from "./activity";
 import { assertAdmin } from "./guards";
 import { getCollection, newObjectId, parseObjectId } from "./mongo";
@@ -238,7 +238,7 @@ export const updateTeamMember = createServerFn({ method: "POST" })
         const navChanged=Boolean(data.navPermissions)&&JSON.stringify(normalizeNavPermissions(data.navPermissions))!==JSON.stringify(normalizeNavPermissions(target.navPermissions));
         const sensitiveChange=Boolean(data.password)||target.email!==email||target.role!==data.role||target.department!==data.department||(target.active!==false)!==data.active||navChanged;
         // Existing seeded accounts remain blocked until a password is actually reset.
-        const blocked=target.requiresPasswordReset===true||(!target.authVersion&&(Boolean(target.__seedTag)||/@simplesystem\.local$/i.test(target.email)));
+        const blocked=needsCredentialRotation(target);
         if(blocked&&!data.password)update.requiresPasswordReset=true;
         if(sensitiveChange)update.authVersion=crypto.randomUUID();
         await users.createIndex({email:1},{unique:true});
