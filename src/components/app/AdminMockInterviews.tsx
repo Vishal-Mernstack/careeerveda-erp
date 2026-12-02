@@ -12,6 +12,16 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 type StoredRecord=MockRecord & {recordId:string;version:number};
+const EMPTY_DATE_RANGES={callingFrom:"",callingTo:"",interviewFrom:"",interviewTo:""};
+function isCalendarDate(value:string){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
+  const date=new Date(value+"T00:00:00Z");
+  return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===value;
+}
+function withinDateRange(value:string,from:string,to:string){
+  if(!from&&!to)return true;
+  return isCalendarDate(value)&&(!from||value>=from)&&(!to||value<=to);
+}
 function parseImport(text:string):string[][] {
   const delimiter=text.split(/\r?\n/,1)[0]?.includes("\t")?"\t":",";
   const rows:string[][]=[];let row:string[]=[],cell="",quoted=false;
@@ -72,21 +82,23 @@ export function AdminMockInterviews(){
   },onSettled:async()=>{await qc.invalidateQueries({queryKey:["admin-mock-interviews"]});},onSuccess:()=>setImportText("")});
   const q=useQuery({queryKey:["admin-mock-interviews","mongodb",profile.id],queryFn:()=>listMongoMockRows(),refetchInterval:15000,staleTime:0,refetchOnMount:"always"});
   const [search,setSearch]=useState("");
-  const [filters,setFilters]=useState({interviewState:"",callingStatus:"",whatsappStatus:"",course:"",month:"",interviewer:"",date:"",attempt:""});
+  const [filters,setFilters]=useState({interviewState:"",callingStatus:"",whatsappStatus:"",course:"",month:"",interviewer:"",callingDate:"",date:"",attempt:""});
+  const [dateRanges,setDateRanges]=useState(EMPTY_DATE_RANGES);
   const [page,setPage]=useState(0);
   const canEdit=!q.error&&(q.data?.access==="admin"||q.data?.access==="edit");
   useEffect(()=>{if(!canEdit){setEditing(null);setRowEdit(null);}},[canEdit]);
   const records=q.error?[]:q.data?.records??[];
-  const filtered=records.filter(r=>(!missingOnly||r.missingFields.length>0)&&Object.entries(filters).every(([key,value])=>!value||normalizeSheetText(displayMockValue(r[key as keyof typeof filters]))===value)&&(!search.trim()||Object.entries(r).some(([key,v])=>key!=="sourceVersion"&&normalizeSheetText(String(v)).includes(normalizeSheetText(search)))));
+  const invalidDateRange=Boolean((dateRanges.callingFrom&&dateRanges.callingTo&&dateRanges.callingFrom>dateRanges.callingTo)||(dateRanges.interviewFrom&&dateRanges.interviewTo&&dateRanges.interviewFrom>dateRanges.interviewTo));
+  const filtered=records.filter(r=>!invalidDateRange&&withinDateRange(r.callingDate,dateRanges.callingFrom,dateRanges.callingTo)&&withinDateRange(r.date,dateRanges.interviewFrom,dateRanges.interviewTo)&&(!missingOnly||r.missingFields.length>0)&&Object.entries(filters).every(([key,value])=>!value||normalizeSheetText(displayMockValue(r[key as keyof typeof filters]))===value)&&(!search.trim()||Object.entries(r).some(([key,v])=>key!=="sourceVersion"&&normalizeSheetText(String(v)).includes(normalizeSheetText(search)))));
   const pages=Math.max(1,Math.ceil(filtered.length/pageSize));
   const current=Math.min(page,pages-1);
   const summary=q.data?.summary;
   const busy=save.isPending||rowSave.isPending;
-  const activeFilters=Object.values(filters).filter(Boolean).length+Number(missingOnly);
-  const resetFilters=()=>{setFilters({interviewState:"",callingStatus:"",whatsappStatus:"",course:"",month:"",interviewer:"",date:"",attempt:""});setSearch("");setMissingOnly(false);setPage(0);};
+  const activeFilters=Object.values(filters).filter(Boolean).length+Number(missingOnly)+Number(Boolean(dateRanges.callingFrom||dateRanges.callingTo))+Number(Boolean(dateRanges.interviewFrom||dateRanges.interviewTo));
+  const resetFilters=()=>{setFilters({interviewState:"",callingStatus:"",whatsappStatus:"",course:"",month:"",interviewer:"",callingDate:"",date:"",attempt:""});setSearch("");setMissingOnly(false);setDateRanges(EMPTY_DATE_RANGES);setPage(0);};
   const openRecord=(r:StoredRecord)=>{if(!canEdit)return;setEditing(null);save.reset();rowSave.reset();setRowEdit({record:r,values:Object.fromEntries(fields.map(([field])=>[field,r[field]]))});};
-  const filterLabels:Record<keyof typeof filters,string>={interviewState:"Interview state",callingStatus:"Calling status",whatsappStatus:"WhatsApp status",course:"Course",month:"Intake month",interviewer:"Interviewer",date:"Interview date",attempt:"Mock attempt"};
-  const availableFilters=(Object.keys(filters) as (keyof typeof filters)[]).filter(key=>records.some(r=>Boolean(r[key]))||Boolean(filters[key]));
+  const filterLabels:Record<keyof typeof filters,string>={interviewState:"Interview state",callingStatus:"Calling status",whatsappStatus:"WhatsApp status",course:"Course",month:"Intake month",interviewer:"Interviewer",callingDate:"Calling date",date:"Booked interview date",attempt:"Mock attempt"};
+  const availableFilters=(Object.keys(filters) as (keyof typeof filters)[]).filter(key=>key==="callingDate"||key==="date"||records.some(r=>Boolean(r[key]))||Boolean(filters[key]));
   const pill=(value:string)=>{
     const key=normalizeSheetText(value);
     const tone=key==="booked"||key.startsWith("booked (")?"border-blue-200 bg-blue-50 text-blue-800":key==="completed"||key==="passed"?"border-emerald-200 bg-emerald-50 text-emerald-800":key.includes("pending")||key.includes("dnp")||key.includes("rescheduled")?"border-amber-200 bg-amber-50 text-amber-800":key.includes("closed")||key.includes("cancelled")||key.includes("not interested")?"border-red-200 bg-red-50 text-red-800":"border-border bg-muted text-muted-foreground";
@@ -138,7 +150,22 @@ export function AdminMockInterviews(){
             {(activeFilters>0||search)&&<Button type="button" variant="ghost" onClick={resetFilters}>Clear all</Button>}
           </div>
           <div className="flex flex-wrap gap-2">{[["","All call statuses"],["booked","Booked"],["pending","Pending"],["NA","No call status"]].map(([value,label])=><Button key={label} type="button" size="sm" variant={filters.callingStatus===normalizeSheetText(value)?"default":"outline"} onClick={()=>{setFilters(prev=>({...prev,callingStatus:normalizeSheetText(value)}));setPage(0);}}>{label}</Button>)}</div>
-          {showFilters&&<div className="space-y-3 rounded-xl border bg-muted/20 p-3"><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{availableFilters.map(key=><label key={key} className="space-y-1 text-xs font-medium">{filterLabels[key]}<select className="block h-9 w-full rounded-md border bg-background px-2 text-sm font-normal" value={filters[key]} onChange={e=>{setFilters(prev=>({...prev,[key]:e.target.value}));setPage(0);}}><option value="">All</option>{[...new Map(records.map(r=>[normalizeSheetText(displayMockValue(r[key])),displayMockValue(r[key])])).entries()].sort((a,b)=>a[1].localeCompare(b[1])).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>)}</div><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={missingOnly} onChange={e=>{setMissingOnly(e.target.checked);setPage(0);}}/> Show only records with missing fields</label></div>}
+          <div className="grid gap-3 lg:grid-cols-2">
+            {([{title:"Calling activity",field:"callingDate",from:"callingFrom",to:"callingTo"},{title:"Interview schedule",field:"date",from:"interviewFrom",to:"interviewTo"}] as const).map(({title,field,from,to})=>{
+              const datedCount=filtered.filter(r=>isCalendarDate(r[field])).length;
+              const missingCount=filtered.filter(r=>!r[field]).length;
+              const invalidCount=filtered.length-datedCount-missingCount;
+              const dates=[...new Set(records.map(r=>r[field]).filter(isCalendarDate))].sort((a,b)=>b.localeCompare(a));
+              return <section key={field} className="space-y-3 rounded-xl border bg-muted/20 p-3">
+                <div className="flex items-center justify-between gap-2"><h3 className="flex items-center gap-2 text-sm font-semibold"><CalendarDays className="size-4 text-muted-foreground"/>{title}</h3><Button type="button" size="sm" variant="ghost" onClick={()=>{setFilters(prev=>({...prev,[field]:""}));setDateRanges(prev=>({...prev,[from]:"",[to]:""}));setPage(0);}}>Reset</Button></div>
+                <label className="block space-y-1 text-xs font-medium">{field==="callingDate"?"Calling date":"Booked interview date"}<select className="block h-9 w-full rounded-md border bg-background px-2 text-sm font-normal" value={filters[field]} onChange={e=>{setFilters(prev=>({...prev,[field]:e.target.value}));setDateRanges(prev=>({...prev,[from]:"",[to]:""}));setPage(0);}}><option value="">All dates</option><option value="na">NA — not recorded</option>{dates.map(date=><option key={date} value={date}>{date}</option>)}{[...new Set(records.map(r=>r[field]).filter(v=>v&&!isCalendarDate(v)))].map(value=><option key={value} value={normalizeSheetText(value)}>{value} (check date)</option>)}</select></label>
+                <div className="grid grid-cols-2 gap-2">{([{key:from,label:"From"},{key:to,label:"To"}] as const).map(({key,label})=><label key={key} className="min-w-0 space-y-1 text-xs font-medium">{label}<Input type="date" aria-label={title+" "+label.toLowerCase()} value={dateRanges[key]} onChange={e=>{setDateRanges(prev=>({...prev,[key]:e.target.value}));setFilters(prev=>({...prev,[field]:""}));setPage(0);}}/></label>)}</div>
+                <p className="text-xs text-muted-foreground"><strong className="text-foreground">{datedCount}</strong> matching records with {field==="callingDate"?"a recorded calling date":"a booked date"} · {missingCount} not recorded{invalidCount?" · "+invalidCount+" check date":""}</p>
+              </section>;
+            })}
+          </div>
+          {invalidDateRange&&<p role="alert" className="text-sm text-red-700">The From date must be on or before the To date.</p>}
+          {showFilters&&<div className="space-y-3 rounded-xl border bg-muted/20 p-3"><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{availableFilters.filter(key=>key!=="callingDate"&&key!=="date").map(key=><label key={key} className="space-y-1 text-xs font-medium">{filterLabels[key]}<select className="block h-9 w-full rounded-md border bg-background px-2 text-sm font-normal" value={filters[key]} onChange={e=>{setFilters(prev=>({...prev,[key]:e.target.value}));setPage(0);}}><option value="">All</option>{[...new Map(records.map(r=>[normalizeSheetText(displayMockValue(r[key])),displayMockValue(r[key])])).entries()].sort((a,b)=>a[1].localeCompare(b[1])).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>)}</div><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={missingOnly} onChange={e=>{setMissingOnly(e.target.checked);setPage(0);}}/> Show only records with missing fields</label></div>}
         </div>
         {(save.isSuccess||rowSave.isSuccess)&&<p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Candidate changes saved to MongoDB.</p>}
         <div className="overflow-hidden rounded-xl border">
