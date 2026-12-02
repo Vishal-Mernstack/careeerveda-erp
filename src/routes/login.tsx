@@ -18,6 +18,7 @@ export const Route = createFileRoute("/login")({
 function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [otp,setOtp]=useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -26,7 +27,7 @@ function LoginPage() {
     setError(null);
     setLoading(true);
     try {
-      await loginFn({ data: { email, password } });
+      await loginFn({ data: { email, password, ...(otp?{otp}:{}) } });
       window.location.replace("/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");
@@ -76,6 +77,11 @@ function LoginPage() {
                 required
                 autoComplete="current-password"
               />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="otp">Authenticator code</Label>
+              <Input id="otp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" value={otp} onChange={e=>setOtp(e.target.value.replace(/[^0-9]/g,"").slice(0,6))} placeholder="6-digit code"/>
+              <p className="text-xs text-slate-500">Required for enrolled accounts and all production administrators. Leave blank only if your employee account has not been enrolled.</p>
             </div>
             <Button
               type="submit"
