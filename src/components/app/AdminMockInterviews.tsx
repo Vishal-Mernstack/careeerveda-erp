@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useSessionProfile } from "@/lib/auth/session-context";
 import { MockSheetSharing } from "@/components/app/MockSheetSharing";
 import { CalendarDays, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Database, FileUp, Filter, Pencil, RefreshCw, Search, Users, AlertCircle } from "lucide-react";
@@ -9,6 +9,7 @@ import { listMockSheetRecipients } from "@/lib/backend/mock-access";
 import { MOCK_OUTCOMES, type MockAssignment } from "@/lib/mock-workflow";
 import { SHEET9_HEADERS } from "@/lib/mock-sheet";
 import { displayMockValue, type MockRecord, type MockField } from "@/lib/mock-sheet";
+import { prepareMockImport, decodeMockImport, mockImportBatches } from "@/lib/mock-import";
 import { normalizeSheetText } from "@/lib/sheet-quality";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -34,25 +35,6 @@ function pickerStoredValue(field:MockField,value:string){
 function withinDateRange(value:string,from:string,to:string){
   if(!from&&!to)return true;
   return isCalendarDate(value)&&(!from||value>=from)&&(!to||value<=to);
-}
-function parseImport(text:string):string[][] {
-  const delimiter=text.split(/\r?\n/,1)[0]?.includes("\t")?"\t":",";
-  const rows:string[][]=[];let row:string[]=[],cell="",quoted=false;
-  for(let i=0;i<text.length;i++){
-    const ch=text[i];
-    if(ch==='"'){if(quoted&&text[i+1]==='"'){cell+='"';i++;}else if(quoted||!cell)quoted=!quoted;else cell+=ch;}
-    else if(!quoted&&ch===delimiter){row.push(cell);cell="";}
-    else if(!quoted&&(ch==="\n"||ch==="\r")){if(ch==="\r"&&text[i+1]==="\n")i++;row.push(cell);if(row.some(v=>v.trim()))rows.push(row);row=[];cell="";}
-    else cell+=ch;
-  }
-  if(quoted)throw new Error("Unclosed quoted cell");
-  row.push(cell);if(row.some(v=>v.trim()))rows.push(row);
-  const key=(v:string)=>v.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g,"");
-  const header=rows.shift();
-  if(!header||header.length<16||header.slice(16).some(v=>v.trim())||SHEET9_HEADERS.some((v,i)=>key(v)!==key(header[i]??"")))throw new Error("Use the original Sheet9 CSV with all 16 headings in order.");
-  if(!rows.length||rows.length>5000)throw new Error("Import 1 to 5000 records at a time.");
-  const seen=new Set<string>();
-  return rows.map((r,i)=>{if(r.slice(16).some(v=>v.trim()))throw new Error("Unexpected populated columns at row "+(i+2));const cells=Array.from({length:16},(_,j)=>(r[j]??"").trim());const serial=cells[0]!;if(!/^[1-9][0-9]{0,8}$/.test(serial)||seen.has(serial)||!(cells[1]||cells[2]||cells[3])||cells.some(v=>v.length>2000))throw new Error("Invalid data or duplicate serial at row "+(i+2));seen.add(serial);return cells;});
 }
 export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"candidates"|"shared"}={}){
   const qc=useQueryClient();
@@ -110,12 +92,26 @@ export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"can
   }
   const [importText,setImportText]=useState("");
   const [importError,setImportError]=useState("");
+  const [importName,setImportName]=useState("");
+  const [importProgress,setImportProgress]=useState<{processed:number;total:number;inserted:number;existing:number}|null>(null);
+  const preview=useMemo(()=>{
+    if(!importText.trim())return {data:null,error:""};
+    try{return {data:prepareMockImport(importText),error:""};}
+    catch(error){return {data:null,error:error instanceof Error?error.message:"Unable to validate spreadsheet"};}
+  },[importText]);
   const ingest=useMutation({mutationFn:async()=>{
-    const rows=parseImport(importText);
-    let inserted=0,existing=0;
-    for(let i=0;i<rows.length;i+=5){const result=await importMongoMockRows({data:{rows:rows.slice(i,i+5)}});inserted+=result.inserted;existing+=result.existing;}
+    if(!preview.data)throw new Error(preview.error||"Select a valid spreadsheet first");
+    const rows=preview.data.rows;
+    let inserted=0,existing=0,processed=0;
+    setImportProgress({processed,total:rows.length,inserted,existing});
+    for(const batch of mockImportBatches(rows)){
+      const result=await importMongoMockRows({data:{rows:batch}});
+      inserted+=result.inserted;existing+=result.existing;processed+=batch.length;
+      setImportProgress({processed,total:rows.length,inserted,existing});
+    }
     return {inserted,existing};
-  },onSettled:async()=>{await qc.invalidateQueries({queryKey:["admin-mock-interviews"]});},onSuccess:()=>setImportText("")});
+  },onSettled:async()=>{await qc.invalidateQueries({queryKey:["admin-mock-interviews"]});},onSuccess:()=>{setImportText("");setImportName("");}});
+  const clearImport=()=>{setImportText("");setImportName("");setImportError("");setImportProgress(null);ingest.reset();};
   const q=useQuery({queryKey:["admin-mock-interviews","mongodb",profile.id,mode==="shared"?"shared":"full"],queryFn:()=>mode==="shared"?listSharedMockCandidates():listMongoMockRows(),refetchInterval:15000,staleTime:0,refetchOnMount:"always"});
   const [search,setSearch]=useState("");
   const [filters,setFilters]=useState({interviewState:"",callingStatus:"",whatsappStatus:"",course:"",month:"",interviewer:"",callingDate:"",date:"",timeSlot:"",attempt:""});
@@ -178,13 +174,18 @@ export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"can
         </div>
       </div>
       {isAdmin&&showImport&&<div className="space-y-3 rounded-xl border bg-muted/30 p-4">
-        <div><h3 className="font-medium">Import from Sheet9</h3><p className="mt-1 text-xs text-muted-foreground">Upload a CSV or TSV, or paste the 16-column range including headings. Existing serial numbers and edits are preserved.</p></div>
-        <input className="block w-full text-sm file:mr-3 file:rounded-md file:border file:bg-background file:px-3 file:py-2 file:text-sm" type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values" disabled={ingest.isPending} onChange={async e=>{const file=e.target.files?.[0];if(!file)return;setImportError("");ingest.reset();if(file.size>4000000){setImportError("File exceeds 4 MB");return;}try{setImportText(await file.text());}catch{setImportError("Unable to read file");}}}/>
-        <textarea className="block w-full rounded-lg border bg-background p-3 text-sm" rows={3} aria-label="Paste spreadsheet data" value={importText} disabled={ingest.isPending} onChange={e=>setImportText(e.target.value)} placeholder="Paste CSV or tab-separated data…"/>
-        <Button type="button" disabled={!importText.trim()||ingest.isPending} onClick={()=>{setImportError("");ingest.mutate();}}>{ingest.isPending?"Importing batches…":"Import into MongoDB"}</Button>
+        <div><h3 className="font-medium">Import from Sheet9</h3><p className="mt-1 text-xs text-muted-foreground">Upload CSV or TSV, or paste spreadsheet cells including all 16 headings. Columns are matched by header; existing serial numbers and saved edits are preserved.</p></div>
+        <label className="block cursor-pointer rounded-lg border border-dashed bg-background p-4 text-sm"><span className="block font-medium">Choose CSV / TSV file</span><span className="mb-2 block text-xs text-muted-foreground">CSV UTF-8 or TSV · Up to 4 MB · Maximum 5,000 unique records</span><input className="block w-full text-sm file:mr-3 file:rounded-md file:border file:bg-background file:px-3 file:py-2 file:text-sm" type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" disabled={ingest.isPending} onChange={async e=>{const file=e.target.files?.[0];e.target.value="";if(!file)return;clearImport();if(file.size>4000000){setImportError("File exceeds 4 MB. Split it into smaller files.");return;}try{const data=decodeMockImport(new Uint8Array(await file.arrayBuffer()));setImportName(file.name);setImportText(data);}catch(error){setImportError(error instanceof Error?error.message:"Unable to read file");}}}/></label>
+        {importName&&<p className="text-xs font-medium">Selected file: {importName}</p>}
+        <textarea className="block w-full rounded-lg border bg-background p-3 text-sm" rows={3} aria-label="Paste spreadsheet data" value={importText} disabled={ingest.isPending} onChange={e=>{setImportText(e.target.value);setImportName("");setImportError("");setImportProgress(null);ingest.reset();}} placeholder="Paste CSV or tab-separated spreadsheet data…"/>
+        {preview.error&&<p role="alert" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{preview.error} Nothing has been imported.</p>}
+        {preview.data&&<div className="rounded-lg border bg-background p-3"><p className="text-sm font-semibold">Ready to import · {preview.data.rows.length} unique records</p><p className="text-xs text-muted-foreground">{preview.data.format} · 16 matched columns · {preview.data.duplicates} identical duplicate rows ignored. Existing S.No records will be skipped, not overwritten.</p><div className="mt-2 max-w-full overflow-auto"><table className="w-full text-left text-xs"><thead><tr>{["S.No","Name","Course","Month"].map(h=><th key={h} className="border-b p-2">{h}</th>)}</tr></thead><tbody>{preview.data.rows.slice(0,3).map(r=><tr key={r[0]}>{[r[0],r[1],r[4],r[5]].map((value,i)=><td key={i} className="p-2">{value||"NA"}</td>)}</tr>)}</tbody></table></div></div>}
+        {importProgress&&<div className="space-y-1" role="status"><progress className="h-2 w-full" value={importProgress.processed} max={importProgress.total}/><p className="text-xs text-muted-foreground">{importProgress.processed} of {importProgress.total} confirmed · {importProgress.inserted} inserted · {importProgress.existing} already existed</p></div>}
+        <div className="flex flex-wrap gap-2"><Button type="button" disabled={!preview.data||ingest.isPending||Boolean(importError)} onClick={()=>{setImportError("");ingest.mutate();}}>{ingest.isPending?"Importing records…":ingest.error?"Retry import safely":"Import into MongoDB"}</Button><Button type="button" variant="outline" disabled={ingest.isPending} onClick={clearImport}>Clear</Button></div>
       </div>}
-      {(importError||ingest.error)&&<p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{importError||ingest.error?.message} Earlier successful batches are retained; retry safely.</p>}
-      {ingest.data&&<p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">Imported {ingest.data.inserted} new records; {ingest.data.existing} existing records preserved.</p>}
+      {importError&&<p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{importError}</p>}
+      {ingest.error&&<p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{ingest.error.message} Confirmed batches are retained. Retry the same file safely; existing records will not be overwritten.</p>}
+      {ingest.data&&<p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">Import complete: {ingest.data.inserted} new records inserted; {ingest.data.existing} existing records preserved.</p>}
     </CardHeader>
     <CardContent className="min-w-0 space-y-5 p-4 sm:p-6">
       {q.isLoading&&<p role="status" className="rounded-lg border p-5 text-sm text-muted-foreground">Loading MongoDB records…</p>}
