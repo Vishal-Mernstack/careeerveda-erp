@@ -66,7 +66,7 @@ export function CustomersWorkspace() {
 
   const sourcesQ=useQuery({queryKey:["student-source-options",profile.id],queryFn:()=>getStudentSourceOptions(),enabled:profile.role==="admin"&&(showSources||!!studentsQ.error),retry:false,refetchOnWindowFocus:false,staleTime:60000});
   const saveSource=useMutation({mutationFn:()=>saveStudentSource({data:{sheetId:Number(sourceId)}}),onSuccess:async()=>{
-    setSelectedStudent(null);setSheet("all");setCourse("all");setMonth("all");setSearch("");
+    setShowSources(true);setSelectedStudent(null);setSheet("all");setCourse("all");setMonth("all");setSearch("");
     await Promise.all([qc.invalidateQueries({queryKey:["students"]}),qc.invalidateQueries({queryKey:["student-profile"]}),qc.invalidateQueries({queryKey:["student-source-options"]})]);
   }});
   const overview = studentsQ.error?undefined:studentsQ.data;
@@ -149,11 +149,11 @@ export function CustomersWorkspace() {
           {sourcesQ.data&&!sourcesQ.error&&<>
             <p className="text-sm">Connected workbook: <strong>{sourcesQ.data.workbook||"Untitled workbook"}</strong> · Current source: <strong>{sourcesQ.data.selected||"Not configured"}</strong></p>
             <p className="text-xs text-muted-foreground">Counts below are samples from the first 51 rows, not full student totals. Choose the actual current student register, not an older snapshot.</p>
-            <div className="overflow-x-auto rounded-md border"><Table><TableHeader><TableRow><TableHead>Tab</TableHead><TableHead>Sample populated rows</TableHead><TableHead>Sample student records</TableHead><TableHead>Detected fields</TableHead></TableRow></TableHeader><TableBody>{sourcesQ.data.options.map(o=><TableRow key={o.sheetId}><TableCell>{o.name}{o.name===sourcesQ.data.selected?" (current)":""}</TableCell><TableCell>{o.samplePopulatedRows}</TableCell><TableCell>{o.eligible?o.sampleStudentRows:"Not recognized"}</TableCell><TableCell>{o.recognizedFields.join(", ")||"—"}</TableCell></TableRow>)}</TableBody></Table></div>
+            <div className="overflow-x-auto rounded-md border"><Table><TableHeader><TableRow><TableHead>Tab</TableHead><TableHead>Sample populated rows</TableHead><TableHead>Sample student records</TableHead><TableHead>Detected fields</TableHead></TableRow></TableHeader><TableBody>{sourcesQ.data.options.map(o=><TableRow key={o.sheetId}><TableCell>{o.name}{o.name===sourcesQ.data?.selected?" (current)":""}</TableCell><TableCell>{o.samplePopulatedRows}</TableCell><TableCell>{o.eligible?o.sampleStudentRows:"Not recognized"}</TableCell><TableCell>{o.recognizedFields.join(", ")||"—"}</TableCell></TableRow>)}</TableBody></Table></div>
             <label className="block space-y-1 text-sm font-medium">Actual student register
               <select className="block w-full rounded-md border bg-background p-2" value={sourceId} onChange={e=>{setSourceId(e.target.value);saveSource.reset();}} disabled={saveSource.isPending}><option value="">Select the correct tab</option>{sourcesQ.data.options.map(o=><option key={o.sheetId} value={String(o.sheetId)}>{o.name}{o.eligible?" · student sample recognized":" · requires full validation"}</option>)}</select>
             </label>
-            <div className="flex flex-wrap gap-2"><Button disabled={!sourceId||saveSource.isPending||sourcesQ.isFetching} onClick={()=>saveSource.mutate()}>{saveSource.isPending?"Validating complete sheet…":"Validate and use this source"}</Button><Button variant="outline" disabled={sourcesQ.isFetching||saveSource.isPending} onClick={()=>sourcesQ.refetch()}>Rescan tabs</Button></div>
+            <div className="flex flex-wrap gap-2"><Button disabled={!sourceId||!sourcesQ.data.options.some(o=>String(o.sheetId)===sourceId)||saveSource.isPending||sourcesQ.isFetching} onClick={()=>saveSource.mutate()}>{saveSource.isPending?"Validating complete sheet…":"Validate and use this source"}</Button><Button variant="outline" disabled={sourcesQ.isFetching||saveSource.isPending} onClick={()=>sourcesQ.refetch()}>Rescan tabs</Button></div>
             {saveSource.error&&<p role="alert" className="text-sm text-red-700">{saveSource.error.message}</p>}
             {saveSource.data&&<p role="status" className="text-sm text-emerald-700">Saved {saveSource.data.sheetName}: {saveSource.data.count} records read from the complete source.</p>}
           </>}
