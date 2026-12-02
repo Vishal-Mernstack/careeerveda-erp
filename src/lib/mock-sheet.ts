@@ -169,3 +169,10 @@ export function summarizeMockRecords(records:MockRecord[]) {
 export function resolveMockColumn(headers:string[], field:MockField) {
   return detectMockColumns(headers)[field]??-1;
 }
+
+/** Legacy worksheet discovery only; a title is never a record authorization grant. */
+export function isMockInterviewSheet(name:string,headerCount:number):boolean{
+ const key=normalizeSheetText(name);
+ if(["hr interviews","candidate shares","company shares","candidates_details"].includes(key))return false;
+ return headerCount>0||/^mock(?:\s|$)/i.test(key);
+}
