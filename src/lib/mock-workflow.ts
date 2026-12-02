@@ -1,0 +1,34 @@
+import type { MockField } from "./mock-sheet";
+
+export type WorkflowDepartment="HR"|"Backend";
+export type MockAssignment={userId:string;name:string;department:WorkflowDepartment;assignedBy:string;assignedAt:string};
+export const MOCK_OUTCOMES=["Scheduled","Completed","Pending","Cancelled","Rescheduled","No show"] as const;
+type Actor={id:string;role:string;department:string|null};
+const statusKey=(value:string)=>value.trim().toLowerCase();
+const cancelled=(value:string)=>["cancelled","canceled"].includes(statusKey(value));
+export function mockWorkflowError(actor:Actor,assignments:MockAssignment[],beforeStatus:string,afterStatus:string,changes:MockField[],reason:string):string|null{
+  if(actor.role==="admin")return null;
+  const protectedFields=changes.filter(field=>["status","cancellationReason","feedback","cvReceived"].includes(field));
+  if(!protectedFields.length)return null;
+  const assigned=assignments.some(a=>a.userId===actor.id&&a.department===actor.department);
+  if(!assigned)return "Assign this candidate to your account before updating interview outcomes.";
+  const hr=actor.department==="HR";
+  const backend=actor.department==="Backend";
+  if(!hr&&!backend)return "Interview outcomes require an assigned HR or Backend member.";
+  if(protectedFields.some(field=>field==="feedback"||field==="cvReceived")&&!hr)return "Interview feedback and CV status are managed by HR.";
+  if(protectedFields.includes("status")){
+    const next=statusKey(afterStatus);
+    if(!MOCK_OUTCOMES.some(value=>statusKey(value)===next))return "Select a valid interview outcome.";
+    if(cancelled(afterStatus)&&!backend)return "Only the assigned Backend member can cancel this interview.";
+    if(!cancelled(afterStatus)&&!hr)return "Only the assigned HR member can record a non-cancelled interview outcome.";
+  }
+  if(protectedFields.includes("cancellationReason")){
+    if(cancelled(afterStatus)?!backend:!hr)return cancelled(afterStatus)?"Cancellation reason must be entered by assigned Backend.":"Pending reason must be entered by assigned HR.";
+    if(!cancelled(afterStatus)&&statusKey(afterStatus)!=="pending")return "Set the interview status to Pending or Cancelled before entering a reason.";
+  }
+  if(protectedFields.includes("status")&&(cancelled(afterStatus)||statusKey(afterStatus)==="pending")){
+    if(!reason.trim()||/^(na|n\/a|[-—–])$/i.test(reason.trim()))return "Enter the pending or cancellation reason together with the status.";
+    if(statusKey(beforeStatus)!==statusKey(afterStatus)&&!protectedFields.includes("cancellationReason"))return "Enter a new reason for this changed outcome using Edit record.";
+  }
+  return null;
+}
