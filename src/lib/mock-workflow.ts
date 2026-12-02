@@ -6,8 +6,28 @@ export const MOCK_OUTCOMES=["Scheduled","Completed","Pending","Cancelled","Resch
 type Actor={id:string;role:string;department:string|null};
 const statusKey=(value:string)=>value.trim().toLowerCase();
 const cancelled=(value:string)=>["cancelled","canceled"].includes(statusKey(value));
+/** The browser and server use the same field policy; row access is checked separately. */
+export function canEditMockField(actor:Actor,assignments:MockAssignment[],field:MockField):boolean {
+ if(actor.role==="admin")return true;
+ if(["name","email","phone","course","month","id"].includes(field))return false;
+ if(actor.department!=="HR"&&actor.department!=="Backend")return false;
+ if(["callingDate","message","callingStatus","callingRemark","whatsappStatus"].includes(field))return actor.department==="Backend";
+ if(["date","timeSlot"].includes(field))return true;
+ if(!assignments.some(a=>a.userId===actor.id&&a.department===actor.department))return false;
+ if(field==="status"||field==="cancellationReason")return true;
+ return actor.department==="HR"&&["feedback","cvReceived"].includes(field);
+}
+/** Mask private department notes before parsing or serializing candidate records. */
+export function maskMockCells(actor:Actor,cells:string[]):string[]{
+ const result=[...cells];
+ if(actor.role==="admin")return result;
+ if(actor.department!=="Backend")for(const index of [6,7,8,9])result[index]="";
+ if(actor.department!=="HR")for(const index of [14,15])result[index]="";
+ return result;
+}
 export function mockWorkflowError(actor:Actor,assignments:MockAssignment[],beforeStatus:string,afterStatus:string,changes:MockField[],reason:string):string|null{
   if(actor.role==="admin")return null;
+  if(changes.some(field=>!canEditMockField(actor,assignments,field)))return "This field is not editable by your department.";
   const protectedFields=changes.filter(field=>["status","cancellationReason","feedback","cvReceived"].includes(field));
   if(!protectedFields.length)return null;
   const assigned=assignments.some(a=>a.userId===actor.id&&a.department===actor.department);
