@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
+import { candidateActivityScope } from "@/lib/crm-policy";
 import { listSharedMockCandidates } from "@/lib/backend/mock-mongo";
 import { listMyTasks } from "@/lib/backend/tasks";
 import { listMyEodReports } from "@/lib/backend/eod";
@@ -27,6 +28,7 @@ function Stat({ label, value }: { label: string; value: number }) {
 
 function MemberDashboard() {
   const profile = useSessionProfile();
+  const scope=candidateActivityScope(profile);
   const tasksQ = useQuery({ queryKey: ["my-tasks"], queryFn: () => listMyTasks() });
   const eodQ = useQuery({ queryKey: ["my-eods"], queryFn: () => listMyEodReports() });
   const sharedQ=useQuery({queryKey:["admin-mock-interviews","mongodb",profile.id,"shared"],queryFn:()=>listSharedMockCandidates(),refetchInterval:15000,staleTime:0});
@@ -67,8 +69,8 @@ function MemberDashboard() {
         <CardContent className="space-y-3">
           {sharedQ.isLoading&&<p className="text-sm text-slate-500">Loading shared candidates…</p>}
           {sharedQ.error&&<p role="alert" className="text-sm text-red-700">{sharedQ.error.message}</p>}
-          {sharedQ.data&&!sharedQ.error&&<><div className="grid grid-cols-3 gap-2">{[["Shared",shared.length],["Editable",shared.filter(r=>r.recordAccess==="edit").length],["Booking recorded",shared.filter(r=>Boolean(r.date)).length]].map(([label,value])=><div key={label} className="rounded-lg border p-3"><p className="text-xs text-slate-500">{label}</p><p className="text-xl font-semibold">{value}</p></div>)}</div>
-          {shared.slice(0,5).map(r=><div key={r.recordId} className="rounded-md border px-3 py-2"><div className="flex flex-wrap justify-between gap-2"><span className="text-sm font-medium">{r.name||"Unnamed candidate"}</span><Badge variant="outline">{r.recordAccess==="edit"?"Editor":"Viewer"}</Badge></div><p className="text-xs text-slate-500">{r.course||"Course NA"} · {r.date||"Interview date not recorded"}{r.timeSlot?" · "+r.timeSlot:""}</p>{r.assignments.find(a=>a.userId===profile.id)?.message&&<p className="mt-1 whitespace-pre-wrap break-words text-xs">Instructions: {r.assignments.find(a=>a.userId===profile.id)?.message}</p>}</div>)}
+          {sharedQ.data&&!sharedQ.error&&<><div className="grid grid-cols-3 gap-2">{[["Shared",shared.length],["Editable",shared.filter(r=>r.recordAccess==="edit").length],[scope.interviews?"Booking recorded":"Calling date recorded",shared.filter(r=>Boolean(scope.interviews?r.date:r.callingDate)).length]].map(([label,value])=><div key={label} className="rounded-lg border p-3"><p className="text-xs text-slate-500">{label}</p><p className="text-xl font-semibold">{value}</p></div>)}</div>
+          {shared.slice(0,5).map(r=><div key={r.recordId} className="rounded-md border px-3 py-2"><div className="flex flex-wrap justify-between gap-2"><span className="text-sm font-medium">{r.name||"Unnamed candidate"}</span><Badge variant="outline">{r.recordAccess==="edit"?"Editor":"Viewer"}</Badge></div><p className="text-xs text-slate-500">{r.course||"Course NA"} · {scope.interviews?(r.date||"Interview date not recorded"):(r.callingDate||"Calling date not recorded")}{scope.interviews?(r.timeSlot?" · "+r.timeSlot:""):(r.callingStatus?" · "+r.callingStatus:"")}</p>{r.assignments.find(a=>a.userId===profile.id)?.message&&<p className="mt-1 whitespace-pre-wrap break-words text-xs">Instructions: {r.assignments.find(a=>a.userId===profile.id)?.message}</p>}</div>)}
           {!shared.length&&<p className="text-sm text-slate-500">No individual candidates have been shared with your account yet.</p>}</>}
         </CardContent>
       </Card>
