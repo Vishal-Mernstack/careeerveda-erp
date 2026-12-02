@@ -127,7 +127,11 @@ function statusIs(status: string, expected: HrInterviewStatus): boolean {
 
 /** An interview is "aligned" when a date is set and it is not completed/cancelled. */
 export function isAlignedInterview(interview: HrInterview): boolean {
-  return Boolean(interview.date) && !statusIs(interview.status, "Completed") && !statusIs(interview.status, "Cancelled");
+  return (
+    Boolean(interview.date) &&
+    !statusIs(interview.status, "Completed") &&
+    !statusIs(interview.status, "Cancelled")
+  );
 }
 
 export function summarizeHrInterviews(
@@ -161,16 +165,26 @@ export function hrInterviewValues(
 ): string[] {
   return HR_INTERVIEW_HEADERS.map((_, index) => {
     switch (index) {
-      case 0: return interview.interviewId;
-      case 1: return interview.candidateName;
-      case 2: return interview.companyName;
-      case 3: return interview.date;
-      case 4: return interview.time;
-      case 5: return interview.interviewer;
-      case 6: return interview.status;
-      case 7: return interview.notes;
-      case 8: return interview.addedBy;
-      default: return interview.addedAt;
+      case 0:
+        return interview.interviewId;
+      case 1:
+        return interview.candidateName;
+      case 2:
+        return interview.companyName;
+      case 3:
+        return interview.date;
+      case 4:
+        return interview.time;
+      case 5:
+        return interview.interviewer;
+      case 6:
+        return interview.status;
+      case 7:
+        return interview.notes;
+      case 8:
+        return interview.addedBy;
+      default:
+        return interview.addedAt;
     }
   });
 }

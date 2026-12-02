@@ -627,6 +627,11 @@ export function isCandidateIntakeTab(sheetName: string, headers: string[] = []):
   return CANDIDATE_INTAKE_TABS.some((tab) => rowKey(tab) === rowKey(sheetName));
 }
 
+/** A worksheet can be the Candidates source only if it is a pipeline or an intake tab. */
+export function isCandidateSourceSheet(sheetName: string, headers: string[] = []): boolean {
+  return isCandidatePipelineHeaders(headers) || isCandidateIntakeTab(sheetName, headers);
+}
+
 // Intake tabs may be headerless. Their columns are name, email, phone, course, month.
 function candidateTableFromIntake(
   table: { headers: string[]; rows: SheetRow[] },
@@ -727,6 +732,7 @@ type PipelineDiscovery = {
   spreadsheetId: string;
   spreadsheetTitle: string | null;
   tabs: SheetTab[];
+  candidateTabs: SheetTab[];
   names: PipelineSheetNames;
 };
 
@@ -760,10 +766,17 @@ async function discoverPipelineSheetsUncached(): Promise<PipelineDiscovery> {
       : (metadata.tabs[0]?.name ?? fallback);
   };
 
+  const candidateTabs = metadata.tabs.filter((tab) =>
+    samples.some(
+      (sample) => sample.name === tab.name && isCandidateSourceSheet(sample.name, sample.headers),
+    ),
+  );
+
   return {
     spreadsheetId,
     spreadsheetTitle: metadata.spreadsheetTitle,
     tabs: metadata.tabs,
+    candidateTabs,
     names: {
       candidates:
         samples.find((sample) => isCandidatePipelineHeaders(sample.headers))?.name ??
@@ -784,6 +797,11 @@ export async function discoverPipelineSheets(): Promise<PipelineDiscovery> {
   const value = await discoverPipelineSheetsUncached();
   pipelineDiscoveryCache = { value, expiresAt: Date.now() + 5_000 };
   return value;
+}
+
+export async function listCandidateSourceTabs(): Promise<SheetTab[]> {
+  const discovery = await discoverPipelineSheets();
+  return discovery.candidateTabs;
 }
 
 export async function getPipelineOverview(
