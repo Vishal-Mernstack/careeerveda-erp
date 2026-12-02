@@ -50,9 +50,12 @@ export const listMongoMockRows=createServerFn({method:"GET"}).middleware([requir
 export const listSharedMockCandidates=createServerFn({method:"GET"}).middleware([requireAuth]).handler(withSecurity(async ({context}:{context:Context})=>{
  const profile=await requireSessionProfile(context);
  if(!profile.active)throw new AppError("Forbidden",403);
- const docs=await (await collection()).find({assignments:{$elemMatch:{userId:profile.id,permission:{$in:["view","edit"]}}}}).sort({_id:1}).limit(5001).toArray();
+ const sheetAccess=await mockSheetAccess(profile);
+ const hasSheet=sheetAccess==="admin"||sheetAccess==="edit"||sheetAccess==="view";
+ const recipient=hasSheet?{userId:profile.id}:{userId:profile.id,permission:{$in:["view","edit"]}};
+ const docs=await (await collection()).find({assignments:{$elemMatch:recipient}}).sort({_id:1}).limit(5001).toArray();
  if(docs.length>5000)throw new AppError("Shared dataset exceeds dashboard limit",400);
- return serializeRows(docs,profile,"none",true);
+ return serializeRows(docs,profile,sheetAccess,true);
 }));
 async function getEditableCandidate(profile:SessionUser,recordId:string,version:number){
  const col=await collection();
