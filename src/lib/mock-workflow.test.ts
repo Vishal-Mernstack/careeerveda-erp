@@ -61,9 +61,12 @@ describe("individual candidate sharing",()=>{
   expect(mockCandidateAccess({...actor,active:false},row,"edit")).toBe("none");
   expect(mockCandidateAccess(actor,row.filter(a=>a.userId!=="hr1"),"none")).toBe("none");
  });
- it("preserves legacy whole-sheet access without silently creating individual grants",()=>{
+ it("limits legacy whole-sheet permissions to assigned rows",()=>{
   const old=mergeMockAssignments([],["hr1"],eligible,"","admin",time);
   expect(mockCandidateAccess(actor,old,"edit")).toBe("edit");
+  expect(mockCandidateAccess(actor,[],"edit")).toBe("none");
+  expect(mockCandidateAccess({...actor,id:"other"},old,"edit")).toBe("none");
+  expect(mockCandidateAccess({...actor,department:"Backend"},old,"edit")).toBe("none");
   expect(mockCandidateAccess(actor,old,"edit",true)).toBe("edit");
   expect(mockCandidateAccess(actor,old,"view",true)).toBe("view");
   expect(mockCandidateAccess(actor,old,"none",true)).toBe("none");
