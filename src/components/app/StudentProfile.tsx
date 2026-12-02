@@ -6,7 +6,8 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { CalendarDays, Building2, MessageSquare, RefreshCw } from "lucide-react";
 
-type StudentSelection={sheetName:string;rowNumber:number;name:string;email:string;phone:string;course:string;month:string};
+import type { StudentEnrollment } from "@/lib/student-import";
+type StudentSelection=StudentEnrollment;
 const display=(value:string)=>value||"Not recorded";
 function MatchLabel({match}:{match:"verified"|"name-only"}){
  return <Badge variant="outline" className={match==="verified"?"border-emerald-300 text-emerald-800":"border-amber-300 text-amber-800"}>{match==="verified"?"Identity matched":"Name only · verify"}</Badge>;
@@ -16,20 +17,19 @@ function Field({label,value}:{label:string;value:string}){
 }
 export function StudentProfile({student,onClose}:{student:StudentSelection|null;onClose:()=>void}){
  const profile=useSessionProfile();
- const q=useQuery({queryKey:["student-profile",profile.id,student?.sheetName,student?.rowNumber,student?.name,student?.email,student?.phone],queryFn:()=>{
+ const q=useQuery({queryKey:["student-profile",profile.id,student?.id],queryFn:()=>{
   if(!student)throw new Error("Select a student first");
-  const {sheetName,rowNumber,name,email,phone}=student;
-  return getStudentProfile({data:{sheetName,rowNumber,name,email,phone}});
+  return getStudentProfile({data:{id:student.id}});
  },enabled:Boolean(student)&&profile.role==="admin",staleTime:0,refetchOnWindowFocus:true,refetchOnMount:"always",retry:false,refetchInterval:query=>student&&!query.state.error?15000:false});
  const data=q.error?undefined:q.data;
  const confirmed=data?.placements.filter(r=>r.match==="verified")??[];
  const possible=data?.placements.filter(r=>r.match==="name-only")??[];
  const mocks=data?.mocks??[];
  return <Dialog open={Boolean(student)} onOpenChange={open=>{if(!open)onClose();}}><DialogContent className="w-[95vw] max-w-5xl max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
-  <DialogHeader><DialogTitle>Student 360 · {student?.name||"Student profile"}</DialogTitle><DialogDescription>Enrollment, company interview alignment and mock interview feedback from connected sources.</DialogDescription></DialogHeader>
+  <DialogHeader><DialogTitle>Student 360 · {student?.name||"Student profile"}</DialogTitle><DialogDescription>Enrollment, company interview alignment and mock interview feedback from MongoDB.</DialogDescription></DialogHeader>
   {student&&<div className="space-y-4">
-   <div className="flex flex-wrap items-center justify-between gap-2"><Badge variant="outline">{student.sheetName} · Row {student.rowNumber}</Badge><Button size="sm" variant="outline" disabled={q.isFetching} onClick={()=>q.refetch()}><RefreshCw className={q.isFetching?"size-4 animate-spin":"size-4"}/> Refresh details</Button></div>
-   <section className="rounded-xl border p-4"><h3 className="mb-3 text-sm font-semibold">Student details</h3><dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"><Field label="Name" value={student.name}/><Field label="Email" value={student.email}/><Field label="Phone" value={student.phone}/><Field label="Course" value={student.course}/><Field label="Intake month" value={student.month}/></dl></section>
+   <div className="flex flex-wrap items-center justify-between gap-2"><Badge variant="outline">MongoDB · Student enrollment</Badge><Button size="sm" variant="outline" disabled={q.isFetching} onClick={()=>q.refetch()}><RefreshCw className={q.isFetching?"size-4 animate-spin":"size-4"}/> Refresh details</Button></div>
+   <section className="rounded-xl border p-4"><h3 className="mb-3 text-sm font-semibold">Student details</h3><dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"><Field label="Name" value={(data?.student??student).name}/><Field label="Email" value={(data?.student??student).email}/><Field label="Phone" value={(data?.student??student).phone}/><Field label="Course" value={(data?.student??student).course}/><Field label="Intake month" value={(data?.student??student).month}/></dl></section>
    {q.isLoading&&<p role="status" className="text-sm text-muted-foreground">Loading company and mock interview records…</p>}
    {q.error&&<p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{q.error.message}</p>}
    {data&&<>
