@@ -49,3 +49,15 @@ atlas-credentials*.env
 
 .vercel
 .env*
+
+# Keep private CRM data and backups out of source control
+/private-data/
+/imports/
+/exports/
+/backups/
+*crm_students*.csv
+*crm_students*import*.js
+*company_applications*.csv
+*Sheet9*ready*.csv
+*sheet9*mongo-import*.json
+*Mock_Interview*.csv
