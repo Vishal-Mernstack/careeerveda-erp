@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
 import { normalizeSheetText, normalizePhone } from "@/lib/sheet-quality";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, CalendarDays, Mail, Phone, RefreshCw, Search, Users } from "lucide-react";
 import { StudentProfile } from "@/components/app/StudentProfile";
 import { useSessionProfile } from "@/lib/auth/session-context";
-import { getCustomers } from "@/lib/backend/sheets";
+import { getCustomers, getStudentSourceOptions, saveStudentSource } from "@/lib/backend/sheets";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -46,6 +46,8 @@ export function CustomersWorkspace() {
   const qc = useQueryClient();
   const profile=useSessionProfile();
   const [selectedStudent,setSelectedStudent]=useState<Customer|null>(null);
+  const [showSources,setShowSources]=useState(false);
+  const [sourceId,setSourceId]=useState("");
   const studentsQ = useQuery({
     queryKey: ["students",profile.id],
     queryFn: () => getCustomers(),
@@ -62,6 +64,11 @@ export function CustomersWorkspace() {
   const [month, setMonth] = useState("all");
   const [sheet, setSheet] = useState("all");
 
+  const sourcesQ=useQuery({queryKey:["student-source-options",profile.id],queryFn:()=>getStudentSourceOptions(),enabled:profile.role==="admin"&&(showSources||!!studentsQ.error),retry:false,refetchOnWindowFocus:false,staleTime:60000});
+  const saveSource=useMutation({mutationFn:()=>saveStudentSource({data:{sheetId:Number(sourceId)}}),onSuccess:async()=>{
+    setSelectedStudent(null);setSheet("all");setCourse("all");setMonth("all");setSearch("");
+    await Promise.all([qc.invalidateQueries({queryKey:["students"]}),qc.invalidateQueries({queryKey:["student-profile"]}),qc.invalidateQueries({queryKey:["student-source-options"]})]);
+  }});
   const overview = studentsQ.error?undefined:studentsQ.data;
   const students = useMemo(() => overview?.students ?? [], [overview]);
   const sheets = useMemo(() => overview?.sheetNames ?? [], [overview]);
@@ -121,7 +128,7 @@ export function CustomersWorkspace() {
           <p className="text-sm text-slate-500">
             Live student records from{" "}
             <span className="font-medium text-slate-700">
-              {sheets.length ? sheets.join(", ") : "Sheet7"}
+              {sheets.length ? sheets.join(", ") : sourcesQ.data?.selected||"configured source (default Sheet7)"}
             </span>{" "}
             .
             {overview?.spreadsheetTitle ? ` Workbook: ${overview.spreadsheetTitle}.` : ""}
@@ -134,10 +141,29 @@ export function CustomersWorkspace() {
         </Button>
       </div>
 
+      {profile.role==="admin"&&<Card className="border-slate-200 shadow-none">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2"><div><CardTitle className="text-base">Student Data Source</CardTitle><p className="text-xs text-muted-foreground">Choose the live student register in the connected workbook. A source change applies to all admins and Student 360.</p></div><Button variant="outline" size="sm" onClick={()=>setShowSources(v=>!v)}>{showSources?"Hide source settings":"Inspect workbook tabs"}</Button></CardHeader>
+        {(showSources||!!studentsQ.error)&&<CardContent className="space-y-3">
+          {sourcesQ.isLoading&&<p role="status" className="text-sm">Inspecting workbook tabs…</p>}
+          {sourcesQ.error&&<p role="alert" className="text-sm text-red-700">{sourcesQ.error.message}</p>}
+          {sourcesQ.data&&!sourcesQ.error&&<>
+            <p className="text-sm">Connected workbook: <strong>{sourcesQ.data.workbook||"Untitled workbook"}</strong> · Current source: <strong>{sourcesQ.data.selected||"Not configured"}</strong></p>
+            <p className="text-xs text-muted-foreground">Counts below are samples from the first 51 rows, not full student totals. Choose the actual current student register, not an older snapshot.</p>
+            <div className="overflow-x-auto rounded-md border"><Table><TableHeader><TableRow><TableHead>Tab</TableHead><TableHead>Sample populated rows</TableHead><TableHead>Sample student records</TableHead><TableHead>Detected fields</TableHead></TableRow></TableHeader><TableBody>{sourcesQ.data.options.map(o=><TableRow key={o.sheetId}><TableCell>{o.name}{o.name===sourcesQ.data.selected?" (current)":""}</TableCell><TableCell>{o.samplePopulatedRows}</TableCell><TableCell>{o.eligible?o.sampleStudentRows:"Not recognized"}</TableCell><TableCell>{o.recognizedFields.join(", ")||"—"}</TableCell></TableRow>)}</TableBody></Table></div>
+            <label className="block space-y-1 text-sm font-medium">Actual student register
+              <select className="block w-full rounded-md border bg-background p-2" value={sourceId} onChange={e=>{setSourceId(e.target.value);saveSource.reset();}} disabled={saveSource.isPending}><option value="">Select the correct tab</option>{sourcesQ.data.options.map(o=><option key={o.sheetId} value={String(o.sheetId)}>{o.name}{o.eligible?" · student sample recognized":" · requires full validation"}</option>)}</select>
+            </label>
+            <div className="flex flex-wrap gap-2"><Button disabled={!sourceId||saveSource.isPending||sourcesQ.isFetching} onClick={()=>saveSource.mutate()}>{saveSource.isPending?"Validating complete sheet…":"Validate and use this source"}</Button><Button variant="outline" disabled={sourcesQ.isFetching||saveSource.isPending} onClick={()=>sourcesQ.refetch()}>Rescan tabs</Button></div>
+            {saveSource.error&&<p role="alert" className="text-sm text-red-700">{saveSource.error.message}</p>}
+            {saveSource.data&&<p role="status" className="text-sm text-emerald-700">Saved {saveSource.data.sheetName}: {saveSource.data.count} records read from the complete source.</p>}
+          </>}
+          <p className="text-xs text-muted-foreground">If the correct register is absent from this list, check the spreadsheet ID configured on the server. Source settings do not edit spreadsheet cells.</p>
+        </CardContent>}
+      </Card>}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Student records" value={studentsQ.error?"Unavailable":studentsQ.isLoading?"Loading":students.length} hint="Live Sheet7 student records" />
-        <Stat label="Courses" value={courses.length} hint="Distinct courses" />
-        <Stat label="Months" value={months.length} hint="Distinct intake months" />
+        <Stat label="Student records" value={studentsQ.error?"Unavailable":studentsQ.isLoading?"Loading":students.length} hint="Live records from the selected source" />
+        <Stat label="Courses" value={studentsQ.error?"—":courses.length} hint="Distinct courses" />
+        <Stat label="Months" value={studentsQ.error?"—":months.length} hint="Distinct intake months" />
         <Stat label="Top course" value={topCourse} hint="Most students enrolled" />
       </div>
 
@@ -218,7 +244,7 @@ export function CustomersWorkspace() {
           ) : null}
           {studentsQ.error ? (
             <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-              <p className="font-semibold">Unable to read Sheet7</p><p>{(studentsQ.error as Error).message}</p><p className="mt-2 text-xs">Check the actual Sheet7 tab and its headings in the connected workbook. Automatic polling is paused after an error. Click Refresh after correcting the source.</p>
+              <p className="font-semibold">Unable to read student source</p><p>{(studentsQ.error as Error).message}</p><p className="mt-2 text-xs">Use Student Data Source above to identify the correct live tab. Automatic polling is paused until a successful read.</p>
             </div>
           ) : null}
           {!studentsQ.isLoading && !studentsQ.error && students.length === 0 ? (
