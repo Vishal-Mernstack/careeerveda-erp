@@ -94,6 +94,7 @@ export function AppShell() {
   }
 
   if(invalidSession)return <p role="status" className="p-6 text-sm">Session changed. Reopening your workspace…</p>;
+  if(sessionCheck.isError)return <div className="p-6 space-y-3"><p role="alert">Unable to verify your session. Private records are hidden.</p><Button onClick={()=>void sessionCheck.refetch()}>Retry session check</Button><Button variant="outline" onClick={()=>void logout()}>Sign out</Button></div>;
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <div className="flex min-h-screen">
