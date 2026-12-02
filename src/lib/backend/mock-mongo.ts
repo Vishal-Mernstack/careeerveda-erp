@@ -7,7 +7,7 @@ import { requireSameOrigin, withSecurity, AppError } from "./security";
 import { getCollection, parseObjectId } from "./mongo";
 import { logActivity } from "./activity";
 import { parseMockSheet, SHEET9_HEADERS, resolveMockColumn, summarizeMockRecords, type MockField } from "@/lib/mock-sheet";
-import { mergeMockAssignments, mockCandidateAccess, mockWorkflowError, type MockAssignment } from "@/lib/mock-workflow";
+import { mergeMockAssignments, mockCandidateAccess, mockWorkflowError, maskMockCells, canEditMockField, type MockAssignment } from "@/lib/mock-workflow";
 import { validateMockImportRow } from "@/lib/mock-import";
 type Context={user?:SessionUser;userId?:string};
 type Doc={_id:string;serial:string;cells:string[];version:number;updatedAt:Date;updatedBy:string;assignments?:MockAssignment[]};
@@ -35,8 +35,9 @@ function serializeRows(docs:Doc[],profile:SessionUser,sheetAccess:"admin"|"edit"
  const records=docs.sort((a,b)=>Number(a.serial)-Number(b.serial)).flatMap(doc=>{
    const access=mockCandidateAccess(profile,doc.assignments??[],sheetAccess,sharedOnly);
    if(access==="none")return [];
-   const assignments=(doc.assignments??[]).filter(a=>!sharedOnly||profile.role==="admin"||a.userId===profile.id).map(a=>profile.role==="admin"||a.userId===profile.id?a:{userId:a.userId,name:a.name,department:a.department,permission:a.permission,assignedBy:a.assignedBy,assignedAt:a.assignedAt});
-   return parseMockSheet(dataset,[headers,doc.cells]).records.map(record=>({...record,recordId:doc._id,version:doc.version,rowNumber:Number(doc.serial)+1,sourceVersion:"",assignments,recordAccess:access}));
+   const assignments=(doc.assignments??[]).filter(a=>profile.role==="admin"||a.userId===profile.id);
+   const visibleCells=maskMockCells(profile,doc.cells);
+   return parseMockSheet(dataset,[headers,visibleCells]).records.map(record=>({...record,editableFields:record.editableFields.filter(field=>canEditMockField(profile,assignments,field)),recordId:doc._id,version:doc.version,rowNumber:Number(doc.serial)+1,sourceVersion:"",assignments,recordAccess:access}));
  });
  return {access:sheetAccess,records,summary:summarizeMockRecords(records),generatedAt:new Date().toISOString()};
 }
