@@ -50,6 +50,8 @@ export function CustomersWorkspace() {
     queryKey: ["students",profile.id],
     queryFn: () => getCustomers(),
     // The spreadsheet can be edited outside this portal, so keep the view live.
+    staleTime: 0,
+    refetchOnMount: "always",
     refetchOnWindowFocus: true,
     refetchInterval: 15_000,
   });
@@ -106,6 +108,7 @@ export function CustomersWorkspace() {
     await Promise.all([
       qc.invalidateQueries({ queryKey: ["students"] }),
       qc.invalidateQueries({ queryKey: ["google-sheet-tabs"] }),
+      qc.invalidateQueries({ queryKey: ["student-profile"] }),
     ]);
   }
 
@@ -115,12 +118,13 @@ export function CustomersWorkspace() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-950">Students</h1>
           <p className="text-sm text-slate-500">
-            Live customer records from the{" "}
+            Live student records from{" "}
             <span className="font-medium text-slate-700">
-              {sheets.length ? sheets.join(", ") : "customer"}
+              {sheets.length ? sheets.join(", ") : "Sheet7"}
             </span>{" "}
-            tabs.
-            {overview?.spreadsheetTitle ? ` Source: ${overview.spreadsheetTitle}.` : ""}
+            .
+            {overview?.spreadsheetTitle ? ` Workbook: ${overview.spreadsheetTitle}.` : ""}
+            {overview?.generatedAt ? ` Last live read: ${new Date(overview.generatedAt).toLocaleString()}.` : ""}
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={refresh} disabled={studentsQ.isFetching}>
@@ -130,7 +134,7 @@ export function CustomersWorkspace() {
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Total students" value={students.length} hint="Rows across customer tabs" />
+        <Stat label="Student records" value={students.length} hint="All populated identity rows from Sheet7" />
         <Stat label="Courses" value={courses.length} hint="Distinct courses" />
         <Stat label="Months" value={months.length} hint="Distinct intake months" />
         <Stat label="Top course" value={topCourse} hint="Most students enrolled" />
