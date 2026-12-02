@@ -45,12 +45,12 @@ export const importCrmPipeline=createServerFn({method:"POST"}).middleware([requi
  await logActivity({actorId:profile.id,action:"crm_pipeline_imported",details:counts});
  return counts;
 }));
-export const listStoredCrmRecords=createServerFn({method:"GET"}).middleware([requireAuth]).validator(z.object({kind:z.enum(["candidates","companies","applications"]),after:z.string().max(1000).optional(),limit:z.number().int().min(1).max(100).default(50)})).handler(withSecurity(async({context,data}:{context:Context;data:{kind:"candidates"|"companies"|"applications";after?:string;limit:number}})=>{
+export const listStoredCrmRecords=createServerFn({method:"GET"}).middleware([requireAuth]).validator(z.object({kind:z.enum(["candidates","companies","applications"]),after:z.string().max(1000).optional(),limit:z.number().int().min(1).max(100).default(50)})).handler(withSecurity(async({context,data}:{context:Context;data:{kind:"candidates"|"companies"|"applications";after?:string|undefined;limit:number}})=>{
  assertAdmin(await requireSessionProfile(context));
- const workbook=process.env.GOOGLE_SHEETS_SPREADSHEET_ID;
+ const workbook=process.env["GOOGLE_SHEETS_SPREADSHEET_ID"];
  if(!workbook)throw new AppError("Workbook configuration missing",503);
  const db=await getDb();
- const rows=await db.collection<Stored<unknown>>("crm_"+data.kind).find({workbook,...(data.after?{sourceKey:{$gt:data.after}}:{})}).sort({sourceKey:1}).limit(data.limit+1).toArray();
+ const rows=await db.collection<Stored<Candidate|CompanySummary|CandidateApplication>>("crm_"+data.kind).find({workbook,...(data.after?{sourceKey:{$gt:data.after}}:{})}).sort({sourceKey:1}).limit(data.limit+1).toArray();
  const page=rows.slice(0,data.limit);
- return {rows:page.map(({sourceKey,data,updatedAt})=>({sourceKey,data,updatedAt:updatedAt.toISOString()})),next:rows.length>data.limit?page.at(-1)?.sourceKey:null};
+ return {rows:page.map(({sourceKey,data,updatedAt})=>({sourceKey,data,updatedAt:updatedAt.toISOString()})),next:rows.length>data.limit?(page.at(-1)?.sourceKey??null):null};
 }));
