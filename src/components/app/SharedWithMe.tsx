@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { format, isToday, isYesterday, parseISO } from "date-fns";
 import { ArrowRight, CalendarDays, Share2 } from "lucide-react";
+import { CompanyApplications } from "@/components/app/CompanyApplications";
 import { AdminMockInterviews } from "@/components/app/AdminMockInterviews";
 import { useSessionProfile } from "@/lib/auth/session-context";
 import { getCandidateSharingView } from "@/lib/backend/candidate-sharing";
@@ -60,12 +61,12 @@ function dayLabel(value: string | null): string {
 
 export function SharedWithMe() {
   const profile=useSessionProfile();
-  const [legacy,setLegacy]=useState(false);
+  const [tab,setTab]=useState<"mock"|"companies"|"legacy">("mock");
   const legacyAllowed=profile.role==="admin";
   return <div className="min-w-0 space-y-4">
-    <div><h1 className="text-2xl font-semibold tracking-tight text-slate-950">Shared With Me</h1><p className="mt-1 text-sm text-slate-500">Mock interview candidates shared directly with your account, including your work instructions and edit permissions.</p></div>
-    <div className="flex flex-wrap items-center gap-2"><Button type="button" variant={legacy?"outline":"default"} onClick={()=>setLegacy(false)}>Shared candidates (MongoDB)</Button>{legacyAllowed&&<Button type="button" variant={legacy?"default":"outline"} onClick={()=>setLegacy(true)}>Other shared resources (Google Sheets)</Button>}</div>
-    {legacy&&legacyAllowed?<LegacySharedResources/>:<AdminMockInterviews mode="shared"/>}
+    <div><h1 className="text-2xl font-semibold tracking-tight text-slate-950">Shared With Me</h1><p className="mt-1 text-sm text-slate-500">Mock interview candidates and company applications explicitly shared with your account, with individual permissions and instructions.</p></div>
+    <div className="flex flex-wrap items-center gap-2"><Button type="button" variant={tab==="mock"?"default":"outline"} onClick={()=>setTab("mock")}>Shared candidates (MongoDB)</Button>{profile.role==="member"&&<Button type="button" variant={tab==="companies"?"default":"outline"} onClick={()=>setTab("companies")}>Shared company applications</Button>}{legacyAllowed&&<Button type="button" variant={tab==="legacy"?"default":"outline"} onClick={()=>setTab("legacy")}>Other shared resources (Google Sheets)</Button>}</div>
+    {tab==="legacy"&&legacyAllowed?<LegacySharedResources/>:tab==="companies"&&profile.role==="member"?<CompanyApplications sharedOnly/>:<AdminMockInterviews mode="shared"/>}
   </div>;
 }
 function LegacySharedResources() {
