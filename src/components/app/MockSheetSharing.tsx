@@ -22,10 +22,10 @@ export function MockSheetSharing(){
   if(profile.role!=="admin")return null;
   const members=(q.error?[]:q.data??[]).filter(u=>[u.name,u.email,u.department??""].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
   return <>
-    <Button type="button" variant="outline" onClick={()=>{setOpen(true);setSelected(null);setSearch("");save.reset();}}><Share2/> Share Sheet</Button>
+    <Button type="button" variant="outline" onClick={()=>{setOpen(true);setSelected(null);setSearch("");save.reset();}}><Share2/> Assigned-row defaults</Button>
     <Dialog open={open} onOpenChange={value=>{if(!save.isPending)setOpen(value);}}>
       <DialogContent className="w-[95vw] max-w-2xl max-h-[90dvh] overflow-auto">
-        <DialogHeader><DialogTitle>Share mock interview spreadsheet</DialogTitle><DialogDescription>Grant individual employees access to all Sheet9 candidate records. Editors can change all 15 editable fields; viewers cannot change records. Import and sharing remain admin-only.</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Legacy assigned-row permissions</DialogTitle><DialogDescription>These defaults apply only to candidates already assigned to that employee without an individual permission. They never grant access to unassigned candidates. Individual shares take precedence; department field permissions still apply.</DialogDescription></DialogHeader>
         <Input aria-label="Search employees" placeholder="Search Tamanna, Trivani, department or email" value={search} onChange={e=>setSearch(e.target.value)}/>
         {q.isLoading&&<p className="text-sm text-muted-foreground">Loading employees…</p>}
         {q.error&&<p role="alert" className="text-sm text-red-700">{q.error.message}</p>}
@@ -40,7 +40,7 @@ export function MockSheetSharing(){
           {!q.isLoading&&!members.length&&!q.error&&<p className="p-4 text-sm text-muted-foreground">No matching active employees.</p>}
         </div>
         {save.error&&<p role="alert" className="text-sm text-red-700">{save.error.message}</p>}
-        {save.isSuccess&&<p role="status" className="text-sm text-emerald-700">Access updated. The employee can open HR Interviews from their workspace.</p>}
+        {save.isSuccess&&<p role="status" className="text-sm text-emerald-700">Assigned-row default updated. Unassigned records remain private.</p>}
       </DialogContent>
     </Dialog>
   </>;
