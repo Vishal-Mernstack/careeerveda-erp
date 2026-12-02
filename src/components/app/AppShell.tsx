@@ -57,7 +57,7 @@ const memberNav: NavItem[] = [
   { to: "/app/submit-eod", label: "Submit EOD", icon: ClipboardList },
   { to: "/app/reports", label: "My Reports", icon: FileText },
   { to: "/app/activity", label: "My Activity", icon: Activity },
-  { to: "/app/shared", label: "Shared With Me", icon: Share2, permission: "shared" },
+  { to: "/app/shared", label: "Shared With Me", icon: Share2 },
   { to: "/candidates", label: "Candidates", icon: ContactRound, permission: "candidates" },
   { to: "/students", label: "students", icon: UsersRound, permission: "sheets" },
   { to: "/sheets", label: "Google Sheets", icon: Sheet, permission: "sheets" },
