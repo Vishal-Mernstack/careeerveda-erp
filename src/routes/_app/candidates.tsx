@@ -27,12 +27,12 @@ function CandidateSourceWorkspace() {
     if(q.isLoading)return <p className="text-sm text-muted-foreground">Checking spreadsheet access…</p>;
     return existingAccess?<CandidatesWorkspace/>:<p className="text-sm text-muted-foreground">You do not currently have access to this spreadsheet. Contact an admin.</p>;
   }
-  return <div className="space-y-4">
-    <div><h1 className="text-2xl font-semibold">Candidates</h1><p className="text-sm text-slate-500">Manage shared mock interview candidates in MongoDB.</p></div>
+  return <div className="min-w-0 max-w-full space-y-4">
+    <div><h1 className="text-2xl font-semibold">Candidates</h1><p className="text-sm text-slate-500">Manage candidate profiles, interview assignments and application sharing.</p></div>
     {existingAccess&&<div className="flex flex-wrap gap-2">
       <Button variant={legacy?"outline":"default"} onClick={()=>setLegacy(false)}>MongoDB candidates</Button>
       <Button variant={legacy?"default":"outline"} onClick={()=>setLegacy(true)}>Company / application sharing (Google Sheets)</Button>
     </div>}
-    {legacy&&existingAccess?<CandidatesWorkspace/>:<AdminMockInterviews/>}
+    {legacy&&existingAccess?<CandidatesWorkspace/>:<AdminMockInterviews mode="candidates"/>}
   </div>;
 }
