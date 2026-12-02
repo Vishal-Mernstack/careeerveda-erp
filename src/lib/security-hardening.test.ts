@@ -8,6 +8,10 @@ const grants:MockAssignment[]=[{userId:"hr1",name:"HR",department:"HR",permissio
 describe("privacy and field authorization",()=>{
  it("denies unrelated users and inactive recipients",()=>{
   expect(mockCandidateAccess({...hr,id:"unrelated"},grants,"none",true)).toBe("none");
+  expect(mockCandidateAccess({...hr,id:"unrelated"},grants,"edit")).toBe("none");
+  expect(mockCandidateAccess(hr,[],"view")).toBe("none");
+  expect(mockCandidateAccess({...hr,department:"Backend"},grants,"edit")).toBe("none");
+  expect(mockCandidateAccess(hr,[{...grants[0]!,permission:"view"}],"edit")).toBe("view");
   expect(mockCandidateAccess({...hr,active:false},grants,"edit")).toBe("none");
  });
  it("keeps identity fields admin-only and separates calling and feedback edits",()=>{
