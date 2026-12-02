@@ -45,6 +45,7 @@ export function validateMockImportRow(cells:string[],rowNumber:number){
 }
 
 export function prepareMockImport(input:string):ImportPreview{
+  if(new TextEncoder().encode(input).byteLength>4000000)throw new Error("Import text exceeds 4 MB. Split it into smaller files.");
   const text=input.replace(/^\uFEFF/,"");
   if(!text.trim())throw new Error("Choose a CSV/TSV file or paste the original spreadsheet range.");
   if(text.includes("\0"))throw new Error("Unsupported file encoding. Save the sheet as CSV UTF-8 or TSV.");
@@ -56,13 +57,16 @@ export function prepareMockImport(input:string):ImportPreview{
   for(const delimiter of delimiters){
     try{
       const candidate=readDelimited(body,delimiter);
-      const i=candidate.findIndex(row=>row.some(v=>v.trim()));
+      // Accept blank rows and title lines before the real header, but never
+      // silently discard candidate-shaped rows before it.
+      const i=candidate.findIndex((row,index)=>index<30&&mapping(row)!==null);
       if(i<0)continue;
+      if(candidate.slice(0,i).some(row=>row.filter(v=>v.trim()).length>1))continue;
       const map=mapping(candidate[i]!);
       if(map){source=candidate;indices=map;headerIndex=i;format=delimiter==="\t"?"TSV":delimiter===";"?"Semicolon CSV":"CSV";break;}
     }catch(error){parseError=error;}
   }
-  if(!source||!indices)throw new Error("Could not recognize all 16 Sheet9 headers. Use CSV UTF-8 or paste the spreadsheet with its header row."+ (explicit&&parseError instanceof Error?" "+parseError.message:""));
+  if(!source||!indices)throw new Error("Could not recognize all 16 Sheet9 headers. Download the template, copy the data under the matching headings, and save as CSV UTF-8."+(explicit&&parseError instanceof Error?" "+parseError.message:""));
   const rows:string[][]=[],seen=new Map<string,string>();let duplicates=0;
   for(let i=headerIndex+1;i<source.length;i++){
     const row=source[i]!;
