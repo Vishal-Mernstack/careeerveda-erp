@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseStudentSource, selectStudentSource } from "./student-source";
+import { parseStudentSource, selectStudentSource, StudentSourceError, inspectStudentSource } from "./student-source";
 
 describe("authoritative student source",()=>{
  it("selects Sheet7 even when the older snapshot appears first",()=>{
@@ -29,5 +29,32 @@ describe("authoritative student source",()=>{
   const rows=parseStudentSource("Sheet7",{headers:["Sample","sample@example.test","9876543210","Data Analytics","June"],rows:[]});
   expect(rows[0]?.rowNumber).toBe(1);
   expect(rows[0]?.name).toBe("Sample");
+ });
+});
+
+describe("Sheet7 layout regressions",()=>{
+ it("recognizes LMS and form headers, even after title rows",()=>{
+  const result=parseStudentSource("Sheet7",{headers:["Enrollment register"],rows:[
+   {rowNumber:2,values:[]},
+   {rowNumber:3,values:["S.No","Name of Student","Registered Mobile Number","Registered Email Address","Course Enrolled In","Enrollment Month"]},
+   {rowNumber:4,values:["1","Sample Student","9000000001","sample@example.test","Data Analytics","Feburary"]},
+  ]});
+  expect(result).toEqual([{sheetName:"Sheet7",rowNumber:4,name:"Sample Student",phone:"9000000001",email:"sample@example.test",course:"Data Analytics",month:"February"}]);
+ });
+ it("infers reversed contact columns after a title and leading serial",()=>{
+  const result=parseStudentSource("Sheet7",{headers:["Intake register"],rows:[
+   {rowNumber:2,values:["1","Sample A","9000000001","a@example.test","Data Analytics","June"]},
+   {rowNumber:3,values:["2","Sample B","9000000002","","Product Management","July"]},
+  ]});
+  expect(result.map(r=>[r.rowNumber,r.name,r.email,r.phone])).toEqual([[2,"Sample A","a@example.test","9000000001"],[3,"Sample B","","9000000002"]]);
+ });
+ it("does not reinterpret sharing or assignment tables as students",()=>{
+  const table={headers:["Share ID","Candidate Name","Recipient","Created At"],rows:[{rowNumber:2,values:["share-1","Sample","HR","2026-12-01"]}]};
+  expect(()=>parseStudentSource("Sheet7",table)).toThrow(StudentSourceError);
+  expect(inspectStudentSource(table)).toMatchObject({populatedRows:2,maxColumns:4});
+ });
+ it("reports only schema diagnostics, not private cell contents",()=>{
+  const table={headers:["Unknown"],rows:[{rowNumber:2,values:["private sample value"]}]};
+  try{parseStudentSource("Sheet7",table);throw new Error("Expected parser to reject layout");}catch(error){expect(error).toBeInstanceOf(StudentSourceError);expect(String(error)).not.toContain("private sample value");}
  });
 });
