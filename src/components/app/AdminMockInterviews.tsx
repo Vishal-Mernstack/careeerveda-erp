@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { useSessionProfile } from "@/lib/auth/session-context";
+import { MockSheetSharing } from "@/components/app/MockSheetSharing";
 import { CalendarDays, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Database, FileUp, Filter, Pencil, RefreshCw, Search, Users, AlertCircle } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -31,6 +33,8 @@ function parseImport(text:string):string[][] {
 }
 export function AdminMockInterviews(){
   const qc=useQueryClient();
+  const profile=useSessionProfile();
+  const isAdmin=profile.role==="admin";
   const [editing,setEditing]=useState<{record:StoredRecord;field:MockField;value:string}|null>(null);
   const [rowEdit,setRowEdit]=useState<{record:StoredRecord;values:Partial<Record<MockField,string>>}|null>(null);
   const fields=[["name","Name"],["phone","Phone"],["email","Email"],["course","Course"],["month","Month"],["callingDate","Calling date"],["message","Message"],["callingStatus","Calling status"],["callingRemark","Calling remark"],["date","Booked date"],["timeSlot","Time slot"],["status","Interview status"],["cancellationReason","Cancellation reason"],["feedback","Feedback"],["cvReceived","CV received"]] as const;
@@ -47,9 +51,9 @@ export function AdminMockInterviews(){
   const save=useMutation({mutationFn:()=>{if(!editing) throw new Error("Select a field"); const {record,field,value}=editing; return updateMongoMockField({data:{recordId:record.recordId,version:record.version,field,value}});},onSuccess:async()=>{setEditing(null);await qc.invalidateQueries({queryKey:["admin-mock-interviews"]});}});
   function cell(r:StoredRecord,field:MockField){
     const selected=editing?.record.recordId===r.recordId&&editing.field===field;
-    const editable=r.editableFields.includes(field);
+    const editable=canEdit&&r.editableFields.includes(field);
     const label=fields.find(([key])=>key===field)?.[1]??field;
-    if(selected&&editing){
+    if(selected&&editing&&canEdit){
       return <form className="w-full" onSubmit={e=>{e.preventDefault();if(!save.isPending)save.mutate();}}>
         <input autoFocus aria-label={"Edit "+label} className="h-9 w-full min-w-0 rounded-none border-2 border-blue-600 bg-background px-2 text-sm outline-none" maxLength={2000} value={editing.value} disabled={save.isPending} onChange={e=>setEditing(prev=>prev?{...prev,value:e.target.value}:null)} onKeyDown={e=>{if(e.key==="Escape"&&!save.isPending){e.preventDefault();setEditing(null);save.reset();}}}/>
       </form>;
@@ -66,11 +70,13 @@ export function AdminMockInterviews(){
     for(let i=0;i<rows.length;i+=5){const result=await importMongoMockRows({data:{rows:rows.slice(i,i+5)}});inserted+=result.inserted;existing+=result.existing;}
     return {inserted,existing};
   },onSettled:async()=>{await qc.invalidateQueries({queryKey:["admin-mock-interviews"]});},onSuccess:()=>setImportText("")});
-  const q=useQuery({queryKey:["admin-mock-interviews","mongodb"],queryFn:()=>listMongoMockRows(),refetchInterval:60000,staleTime:0,refetchOnMount:"always"});
+  const q=useQuery({queryKey:["admin-mock-interviews","mongodb",profile.id],queryFn:()=>listMongoMockRows(),refetchInterval:15000,staleTime:0,refetchOnMount:"always"});
   const [search,setSearch]=useState("");
   const [filters,setFilters]=useState({interviewState:"",callingStatus:"",whatsappStatus:"",course:"",month:"",interviewer:"",date:"",attempt:""});
   const [page,setPage]=useState(0);
-  const records=q.data?.records??[];
+  const canEdit=!q.error&&(q.data?.access==="admin"||q.data?.access==="edit");
+  useEffect(()=>{if(!canEdit){setEditing(null);setRowEdit(null);}},[canEdit]);
+  const records=q.error?[]:q.data?.records??[];
   const filtered=records.filter(r=>(!missingOnly||r.missingFields.length>0)&&Object.entries(filters).every(([key,value])=>!value||normalizeSheetText(displayMockValue(r[key as keyof typeof filters]))===value)&&(!search.trim()||Object.entries(r).some(([key,v])=>key!=="sourceVersion"&&normalizeSheetText(String(v)).includes(normalizeSheetText(search)))));
   const pages=Math.max(1,Math.ceil(filtered.length/pageSize));
   const current=Math.min(page,pages-1);
@@ -78,7 +84,7 @@ export function AdminMockInterviews(){
   const busy=save.isPending||rowSave.isPending;
   const activeFilters=Object.values(filters).filter(Boolean).length+Number(missingOnly);
   const resetFilters=()=>{setFilters({interviewState:"",callingStatus:"",whatsappStatus:"",course:"",month:"",interviewer:"",date:"",attempt:""});setSearch("");setMissingOnly(false);setPage(0);};
-  const openRecord=(r:StoredRecord)=>{setEditing(null);save.reset();rowSave.reset();setRowEdit({record:r,values:Object.fromEntries(fields.map(([field])=>[field,r[field]]))});};
+  const openRecord=(r:StoredRecord)=>{if(!canEdit)return;setEditing(null);save.reset();rowSave.reset();setRowEdit({record:r,values:Object.fromEntries(fields.map(([field])=>[field,r[field]]))});};
   const filterLabels:Record<keyof typeof filters,string>={interviewState:"Interview state",callingStatus:"Calling status",whatsappStatus:"WhatsApp status",course:"Course",month:"Intake month",interviewer:"Interviewer",date:"Interview date",attempt:"Mock attempt"};
   const availableFilters=(Object.keys(filters) as (keyof typeof filters)[]).filter(key=>records.some(r=>Boolean(r[key]))||Boolean(filters[key]));
   const pill=(value:string)=>{
@@ -103,14 +109,14 @@ export function AdminMockInterviews(){
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2"><CardTitle className="text-xl tracking-tight">Mock interview operations</CardTitle><span className="inline-flex items-center gap-1.5 rounded-full border bg-muted/50 px-2.5 py-1 text-xs text-muted-foreground"><Database className="size-3"/> MongoDB</span></div>
           <p className="text-sm text-muted-foreground">Manage candidate outreach, interview bookings and feedback in one place.</p>
-          <p className="text-xs text-muted-foreground">{q.data?"Last database read: "+new Date(q.data.generatedAt).toLocaleString():"Sheet9 · Imported records"}{q.isFetching?" · Refreshing…":""}</p>
+          <p className="text-xs text-muted-foreground">{q.data?"Last database read: "+new Date(q.data.generatedAt).toLocaleString():"Sheet9 · Imported records"}{q.data&&!q.error?" · "+(q.data.access==="admin"?"Owner":q.data.access==="edit"?"Editor":"Viewer"):""}{q.isFetching?" · Refreshing…":""}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" onClick={()=>void q.refetch()} disabled={q.isFetching}><RefreshCw className={q.isFetching?"animate-spin":""}/> Refresh</Button>
-          <Button type="button" onClick={()=>setShowImport(v=>!v)} aria-expanded={showImport}><FileUp/> Import records <ChevronDown className={showImport?"rotate-180":""}/></Button>
+          {isAdmin&&<><MockSheetSharing/><Button type="button" onClick={()=>setShowImport(v=>!v)} aria-expanded={showImport}><FileUp/> Import records <ChevronDown className={showImport?"rotate-180":""}/></Button></>}
         </div>
       </div>
-      {showImport&&<div className="space-y-3 rounded-xl border bg-muted/30 p-4">
+      {isAdmin&&showImport&&<div className="space-y-3 rounded-xl border bg-muted/30 p-4">
         <div><h3 className="font-medium">Import from Sheet9</h3><p className="mt-1 text-xs text-muted-foreground">Upload a CSV or TSV, or paste the 16-column range including headings. Existing serial numbers and edits are preserved.</p></div>
         <input className="block w-full text-sm file:mr-3 file:rounded-md file:border file:bg-background file:px-3 file:py-2 file:text-sm" type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values" disabled={ingest.isPending} onChange={async e=>{const file=e.target.files?.[0];if(!file)return;setImportError("");ingest.reset();if(file.size>4000000){setImportError("File exceeds 4 MB");return;}try{setImportText(await file.text());}catch{setImportError("Unable to read file");}}}/>
         <textarea className="block w-full rounded-lg border bg-background p-3 text-sm" rows={3} aria-label="Paste spreadsheet data" value={importText} disabled={ingest.isPending} onChange={e=>setImportText(e.target.value)} placeholder="Paste CSV or tab-separated data…"/>
@@ -122,7 +128,7 @@ export function AdminMockInterviews(){
     <CardContent className="min-w-0 space-y-5 p-4 sm:p-6">
       {q.isLoading&&<p role="status" className="rounded-lg border p-5 text-sm text-muted-foreground">Loading MongoDB records…</p>}
       {q.error&&<p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{q.error.message}</p>}
-      {q.data&&<>
+      {q.data&&!q.error&&<>
         <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">{metrics.map(({label,value,icon:Icon,tone})=><div key={label} className="rounded-xl border bg-background p-4"><div className="flex items-center justify-between gap-2"><span className="text-xs font-medium text-muted-foreground">{label}</span><span className={"rounded-lg p-2 "+tone}><Icon className="size-4"/></span></div><div className="mt-2 text-2xl font-semibold tabular-nums tracking-tight">{value??0}</div></div>)}</div>
         <details className="rounded-lg border bg-muted/20 px-3 py-2 text-sm"><summary className="cursor-pointer font-medium">Data quality & additional statistics</summary><div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">{[["Estimated people",summary?.estimatedPeople],["Status not recorded",summary?.notRecorded],["Missing fields",summary?.missingFields],["Incomplete records",summary?.incompleteRecords]].map(([label,value])=><div key={label} className="rounded-md bg-background p-2"><p className="text-xs text-muted-foreground">{label}</p><strong className="tabular-nums">{value}</strong></div>)}</div></details>
         <div className="space-y-3">
@@ -140,8 +146,8 @@ export function AdminMockInterviews(){
           <div className="flex min-h-11 flex-wrap items-center gap-2 border-b bg-background px-3 py-2 text-xs">
             <span className="inline-flex min-w-16 items-center justify-center rounded border bg-muted/30 px-2 py-1 font-mono">{editing?letters[fields.findIndex(([key])=>key===editing.field)+1]+editing.record.rowNumber:"A1"}</span>
             <span className="font-semibold italic text-muted-foreground">fx</span>
-            <span className="min-w-0 flex-1 truncate" title={editing?.value}>{editing?editing.value||"NA":"Click any cell to edit · Enter to save · Esc to cancel"}</span>
-            {editing&&<><Button type="button" size="sm" variant="outline" disabled={save.isPending} onClick={()=>{setEditing(null);save.reset();}}>Cancel</Button><Button type="button" size="sm" disabled={save.isPending||editing.value===editing.record[editing.field]} onClick={()=>save.mutate()}>{save.isPending?"Saving…":"Save cell"}</Button></>}
+            <span className="min-w-0 flex-1 truncate" title={editing?.value}>{editing?editing.value||"NA":canEdit?"Click any cell to edit · Enter to save · Esc to cancel":"Viewer access · Read only"}</span>
+            {canEdit&&editing&&<><Button type="button" size="sm" variant="outline" disabled={save.isPending} onClick={()=>{setEditing(null);save.reset();}}>Cancel</Button><Button type="button" size="sm" disabled={save.isPending||editing.value===editing.record[editing.field]} onClick={()=>save.mutate()}>{save.isPending?"Saving…":"Save cell"}</Button></>}
           </div>
           {save.error&&editing&&<p role="alert" className="border-b bg-red-50 px-3 py-2 text-sm text-red-800">{save.error.message} Cancel and reopen the cell after refreshing if the record changed.</p>}
           <div className="max-h-[640px] overflow-auto overscroll-contain">
@@ -154,14 +160,14 @@ export function AdminMockInterviews(){
               <tbody>{filtered.slice(current*pageSize,current*pageSize+pageSize).map(r=><tr key={r.recordId} className="group align-top">
                 <td className="sticky left-0 z-20 border-b border-r bg-muted px-2 py-2 text-center text-xs tabular-nums text-muted-foreground">{r.rowNumber-1}</td>
                 {sheetFields.slice(1).map((field,i)=>field&&<td key={field} className={"border-b border-r bg-background p-0 group-hover:bg-muted/30 "+(i===0?"sticky left-[64px] z-20 border-r-2 font-medium":"")}>{cell(r,field)}</td>)}
-                <td className="border-b bg-background px-2 py-1"><Button type="button" size="sm" variant="ghost" disabled={busy||Boolean(editing)||Boolean(rowEdit)} onClick={()=>openRecord(r)} aria-label={"Edit full record "+(r.name||r.rowNumber-1)}><Pencil/> Edit</Button></td>
+                <td className="border-b bg-background px-2 py-1"><Button type="button" size="sm" variant="ghost" disabled={!canEdit||busy||Boolean(editing)||Boolean(rowEdit)} onClick={()=>openRecord(r)} aria-label={"Edit full record "+(r.name||r.rowNumber-1)}><Pencil/> Edit</Button></td>
               </tr>)}</tbody>
             </table>
-          {!filtered.length&&<div className="space-y-2 p-12 text-center"><Search className="mx-auto size-7 text-muted-foreground"/><p className="font-medium">{records.length?"No matching candidates":"No imported candidates"}</p><p className="text-sm text-muted-foreground">{records.length?"Try a different search or clear your filters.":"Import Sheet9 to start managing records."}</p><Button type="button" size="sm" variant="outline" onClick={()=>records.length?resetFilters():setShowImport(true)}>{records.length?"Clear filters":"Open import"}</Button></div>}</div>
+          {!filtered.length&&<div className="space-y-2 p-12 text-center"><Search className="mx-auto size-7 text-muted-foreground"/><p className="font-medium">{records.length?"No matching candidates":"No imported candidates"}</p><p className="text-sm text-muted-foreground">{records.length?"Try a different search or clear your filters.":"Import Sheet9 to start managing records."}</p>{(records.length>0||isAdmin)&&<Button type="button" size="sm" variant="outline" onClick={()=>records.length?resetFilters():setShowImport(true)}>{records.length?"Clear filters":"Open import"}</Button>}</div>}</div>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-xs text-muted-foreground"><span>Showing {filtered.length?current*pageSize+1:0}–{Math.min((current+1)*pageSize,filtered.length)} of {filtered.length}</span><div className="flex items-center gap-2"><Button type="button" size="icon" variant="outline" className="size-8" aria-label="Previous page" disabled={!current} onClick={()=>setPage(current-1)}><ChevronLeft/></Button><span className="tabular-nums">Page {current+1} of {pages}</span><Button type="button" size="icon" variant="outline" className="size-8" aria-label="Next page" disabled={current+1>=pages} onClick={()=>setPage(current+1)}><ChevronRight/></Button></div></div>
         </div>
       </>}
-      <Dialog open={Boolean(rowEdit)} onOpenChange={open=>{if(!open&&!rowSave.isPending)setRowEdit(null);}}><DialogContent className="max-h-[90dvh] w-[95vw] max-w-3xl overflow-y-auto p-4 sm:p-6">
+      <Dialog open={canEdit&&Boolean(rowEdit)} onOpenChange={open=>{if(!open&&!rowSave.isPending)setRowEdit(null);}}><DialogContent className="max-h-[90dvh] w-[95vw] max-w-3xl overflow-y-auto p-4 sm:p-6">
         <DialogHeader><DialogTitle>Edit candidate record</DialogTitle><DialogDescription>{rowEdit?.record.name||"Unnamed candidate"} · Record #{rowEdit?rowEdit.record.rowNumber-1:""} · Saved directly to MongoDB</DialogDescription></DialogHeader>
         {rowEdit&&<form className="space-y-5" onSubmit={e=>{e.preventDefault();rowSave.mutate();}}>
           {[{title:"Candidate profile",keys:["name","phone","email","course","month"]},{title:"Outreach & booking",keys:["callingDate","message","callingStatus","callingRemark","date","timeSlot"]},{title:"Interview outcome",keys:["status","cancellationReason","feedback","cvReceived"]}].map(group=><section key={group.title} className="space-y-3 rounded-xl border p-3"><h3 className="text-sm font-semibold">{group.title}</h3><div className="grid gap-3 sm:grid-cols-2">{fields.filter(([field])=>group.keys.includes(field)).map(([field,label])=><label key={field} className={"space-y-1 text-xs font-medium "+(["feedback","callingRemark","cancellationReason"].includes(field)?"sm:col-span-2":"")}>{label}
