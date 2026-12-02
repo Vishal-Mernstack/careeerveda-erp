@@ -58,12 +58,14 @@ export function mergeMockAssignments(
   });
 }
 
-/** Explicit row grants are independent of sheet grants. Old assignments without
- * a permission remain sheet-only until an admin explicitly saves a row grant. */
+/** Explicit row grants are independent of sheet grants. A legacy assignment
+ * can appear in the inbox only while its recipient already has sheet access. */
 export function mockCandidateAccess(actor:Actor & {active?:boolean},assignments:MockAssignment[],sheetAccess:"admin"|"edit"|"view"|"none",sharedOnly=false):"admin"|"edit"|"view"|"none"{
   if(actor.active===false)return "none";
   if(actor.role==="admin")return "admin";
-  const permission=assignments.find(a=>a.userId===actor.id)?.permission;
+  const assignment=assignments.find(a=>a.userId===actor.id);
+  const permission=assignment?.permission;
   if(permission==="view"||permission==="edit")return permission;
-  return sharedOnly?"none":sheetAccess==="edit"||sheetAccess==="view"?sheetAccess:"none";
+  if(sharedOnly&&!assignment)return "none";
+  return sheetAccess==="edit"||sheetAccess==="view"?sheetAccess:"none";
 }
