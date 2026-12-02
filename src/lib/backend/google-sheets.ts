@@ -1,5 +1,5 @@
 import { parseMockSheet, resolveMockColumn, mockRowSnapshot, isMissingMockValue, type MockField } from "@/lib/mock-sheet";
-import { parseStudentSource, selectStudentSource } from "@/lib/student-source";
+import { parseStudentSource, selectStudentSource, StudentSourceError } from "@/lib/student-source";
 import { distinctExactRows, matchSheetHeader, normalizeSheetText } from "@/lib/sheet-quality";
 import type { SessionUser } from "./auth";
 
@@ -193,6 +193,7 @@ async function withFriendlyError<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (error) {
+    if(error instanceof StudentSourceError)throw error;
     throw friendlyError(error);
   }
 }
