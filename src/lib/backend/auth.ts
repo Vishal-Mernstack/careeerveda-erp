@@ -279,6 +279,9 @@ async function distributedLoginLimit(request:Request,email:string) {
   const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(key));
   const id=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("")+":"+bucket;
   const result=await col.findOneAndUpdate({_id:id},{$inc:{count:1},$setOnInsert:{expiresAt:new Date((bucket+1)*windowMs)}},{upsert:true,returnDocument:"after"});
-  if(!result||result.count>max) throw new AppError("Too many login attempts. Try again later",429);
+  if(!result||result.count>max){
+   if(result?.count===max+1)await logActivity({actorId:"anonymous",action:"security_login_rate_limited",entityType:"authentication"});
+   throw new AppError("Too many login attempts. Try again later",429);
+  }
  }
 }
