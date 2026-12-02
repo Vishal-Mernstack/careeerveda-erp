@@ -146,7 +146,7 @@ function migrateLegacyDepartments() {
     );
   })().catch((error) => {
     legacyDepartmentMigration = null;
-    console.error("Failed to migrate legacy department names", error);
+    console.error("[department migration]",error instanceof Error?error.name:"UnknownError");
   });
   return legacyDepartmentMigration;
 }
@@ -157,13 +157,13 @@ async function currentUser() {
   if(!session)return null;
   await migrateLegacyDepartments();
   const user=await getUserById(session.id);
-  if(!user||user.active===false||needsCredentialRotation(user)||(user.authVersion??"initial-v2")!==session.authVersion)return null;
+  if(!user||user.active===false||!["admin","member"].includes(user.role)||needsCredentialRotation(user)||(user.authVersion??"initial-v2")!==session.authVersion)return null;
   return user;
 }
 
 export const requireAuth = createMiddleware({ type: "function" }).server(async ({ next }) => {
   const user = await currentUser();
-  if (!user || user.active === false) throw new AppError("Unauthorized", 401);
+  if (!user || user.active === false || !["admin","member"].includes(user.role)) throw new AppError("Unauthorized", 401);
   await assertUserRateLimit(String(user._id),getRequest().method);
   return next({ context: { userId: String(user._id), user: toSessionUser(user) } });
 });
@@ -241,8 +241,8 @@ export async function requireSessionProfile(context: { user?: SessionUser | { id
   }
   const id = context.userId ?? ("id" in (context.user ?? {}) ? (context.user as { id: string }).id : undefined);
   if (!id) throw new AppError("Unauthorized", 401);
-  const user = await getUserById(id);
-  if (!user || user.active === false || needsCredentialRotation(user)) throw new AppError("Unauthorized", 401);
+  const user = await currentUser();
+  if (!user || String(user._id)!==id) throw new AppError("Unauthorized", 401);
   return toSessionUser(user);
 }
 
