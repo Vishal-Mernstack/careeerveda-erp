@@ -20,7 +20,7 @@ export function StudentProfile({student,onClose}:{student:StudentSelection|null;
   if(!student)throw new Error("Select a student first");
   const {sheetName,rowNumber,name,email,phone}=student;
   return getStudentProfile({data:{sheetName,rowNumber,name,email,phone}});
- },enabled:Boolean(student)&&profile.role==="admin",staleTime:0,refetchOnWindowFocus:true,refetchOnMount:"always",refetchInterval:student?15000:false});
+ },enabled:Boolean(student)&&profile.role==="admin",staleTime:0,refetchOnWindowFocus:true,refetchOnMount:"always",retry:false,refetchInterval:query=>student&&!query.state.error?15000:false});
  const data=q.error?undefined:q.data;
  const confirmed=data?.placements.filter(r=>r.match==="verified")??[];
  const possible=data?.placements.filter(r=>r.match==="name-only")??[];
