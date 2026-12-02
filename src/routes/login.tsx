@@ -1,4 +1,4 @@
-import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useState } from "react";
 import { getSessionProfile, loginFn } from "@/lib/backend/auth";
 import { Button } from "@/components/ui/button";
@@ -10,13 +10,12 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 export const Route = createFileRoute("/login")({
   beforeLoad: async () => {
     const profile = await getSessionProfile();
-    if (profile?.demo) throw redirect({ to: "/" });
+    if (profile?.active) throw redirect({ to: "/" });
   },
   component: LoginPage,
 });
 
 function LoginPage() {
-  const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +27,7 @@ function LoginPage() {
     setLoading(true);
     try {
       await loginFn({ data: { email, password } });
-      await navigate({ to: "/" });
+      window.location.replace("/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");
     } finally {
