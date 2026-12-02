@@ -10,7 +10,7 @@ type Context={user?:SessionUser;userId?:string};
 type Grant={_id:string;permission:"view"|"edit";grantedBy:string;updatedAt:Date};
 const grants=()=>getCollection<Grant>("crm_mock_interview_access");
 
-// The grant is for this MongoDB spreadsheet only, not general CRM or Google Sheets access.
+// Legacy defaults apply ONLY to individually assigned candidates without an explicit row permission.
 export async function mockSheetAccess(profile:SessionUser):Promise<"admin"|"edit"|"view"|"none">{
   if(!profile.active)return "none";
   if(profile.role==="admin")return "admin";
