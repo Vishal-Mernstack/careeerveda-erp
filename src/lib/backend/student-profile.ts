@@ -14,7 +14,7 @@ import { studentIdentityMatch, sameStudentSelection, type StudentIdentity } from
 const selectionSchema=z.object({sheetName:z.string().min(1).max(200),rowNumber:z.number().int().positive(),name:z.string().max(2000),email:z.string().max(2000),phone:z.string().max(2000)});
 type Selection=z.infer<typeof selectionSchema>;
 type Match="verified"|"name-only";
-type Placement={key:string;company:string;stage:string;date:string;time:string;interviewer:string;feedback:string;nextAction:string;source:string;match:Match;name:string};
+type Placement={key:string;company:string;stage:string;date:string;time:string;interviewer:string;feedback:string;nextAction:string;source:string;match:Match;name:string;submittedAt?:string};
 type MockDetail={key:string;name:string;phone:string;email:string;date:string;time:string;status:string;feedback:string;reason:string;interviewer:string;score:string;cvReceived:string;source:string;match:Match};
 const key=normalizeSheetText;
 const clean=(value:string)=>isMissingMockValue(value)?"":value.trim();
