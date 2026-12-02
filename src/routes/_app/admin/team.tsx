@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
-import { createTeamMember, listTeamProfiles, updateTeamMember } from "@/lib/backend/admin";
+import { createTeamMember, listTeamProfiles, updateTeamMember, deleteTeamMember } from "@/lib/backend/admin";
 import { useSessionProfile } from "@/lib/auth/session-context";
 import { memberPassword } from "@/lib/member-password";
 import {
@@ -83,16 +83,21 @@ const emptyForm: MemberForm = {
 function AdminTeamPage() {
   const qc = useQueryClient();
   const session = useSessionProfile();
-  const teamQ = useQuery({ queryKey: ["team-profiles"], queryFn: () => listTeamProfiles() });
+  const teamQ = useQuery({ queryKey: ["team-profiles",session.id], queryFn: () => listTeamProfiles() });
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<TeamMember | null>(null);
   const [form, setForm] = useState<MemberForm>(emptyForm);
   const [showPassword, setShowPassword] = useState(false);
+  const [deleting,setDeleting]=useState<TeamMember|null>(null);
+  const [confirmationEmail,setConfirmationEmail]=useState("");
 
   async function refresh() {
     await Promise.all([
       qc.invalidateQueries({ queryKey: ["team-profiles"] }),
       qc.invalidateQueries({ queryKey: ["admin-dashboard"] }),
+      qc.invalidateQueries({ queryKey: ["mock-sheet-recipients"] }),
+      qc.invalidateQueries({ queryKey: ["company-applications"] }),
+      qc.invalidateQueries({ queryKey: ["task-recipients"] }),
     ]);
   }
 
@@ -145,6 +150,24 @@ function AdminTeamPage() {
     onError: (error) => toast.error(error.message),
   });
 
+  const remove=useMutation({
+    mutationFn:()=>{
+      if(!deleting)throw new Error("Select a member");
+      return deleteTeamMember({data:{id:deleting.id,confirmationEmail}});
+    },
+    onSuccess:async(result)=>{
+      setDeleting(null);setConfirmationEmail("");
+      await refresh();
+      if(result.cleanupComplete)toast.success("Team member deleted");
+      else toast.warning("Account deleted and login blocked. Some session cleanup remains.");
+    },
+    onError:error=>{toast.error(error.message);void refresh();},
+  });
+  function openDelete(member:TeamMember){
+    remove.reset();setConfirmationEmail("");setDeleting(member);
+  }
+  const canDelete=!!deleting&&deleting.role==="member"&&deleting.id!==session.id&&confirmationEmail.trim().toLowerCase()===deleting.email.toLowerCase();
+
   function openCreate() {
     setShowPassword(false);
     setEditing(null);
@@ -181,7 +204,7 @@ function AdminTeamPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-950">Team</h1>
           <p className="text-sm text-slate-500">
-            Create, edit, and deactivate team accounts. Changes are saved to MongoDB.
+            Create, edit, deactivate, or permanently delete member accounts. Historical work records are retained.
           </p>
         </div>
         <Button className="bg-blue-900 hover:bg-blue-800" onClick={openCreate}>
@@ -201,7 +224,7 @@ function AdminTeamPage() {
               Failed to load team: {(teamQ.error as Error).message}
             </div>
           ) : null}
-          {teamQ.data ? (
+          {teamQ.data && !teamQ.error ? (
             <Table>
               <TableHeader>
                 <TableRow>
@@ -259,7 +282,7 @@ function AdminTeamPage() {
                       {new Date(member.createdAt).toLocaleDateString()}
                     </TableCell>
                     <TableCell className="space-x-2 text-right">
-                      <Button variant="ghost" size="sm" onClick={() => openEdit(member)}>
+                      <Button variant="ghost" size="sm" disabled={remove.isPending} onClick={() => openEdit(member)}>
                         Edit
                       </Button>
                       {session.id !== member.id ? (
@@ -267,7 +290,7 @@ function AdminTeamPage() {
                           variant="ghost"
                           size="sm"
                           className={member.active ? "text-red-600" : "text-emerald-700"}
-                          disabled={toggle.isPending}
+                          disabled={toggle.isPending||remove.isPending}
                           onClick={() => toggle.mutate(member)}
                         >
                           {toggle.isPending
@@ -277,6 +300,7 @@ function AdminTeamPage() {
                               : "Activate"}
                         </Button>
                       ) : null}
+                      {member.role==="member"&&member.id!==session.id&&<Button variant="ghost" size="sm" className="text-red-600 hover:text-red-700" disabled={remove.isPending||toggle.isPending||save.isPending} onClick={()=>openDelete(member)}>Delete</Button>}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -293,6 +317,24 @@ function AdminTeamPage() {
         </CardContent>
       </Card>
 
+      <Dialog open={!!deleting} onOpenChange={value=>{if(!value&&!remove.isPending){setDeleting(null);setConfirmationEmail("");}}}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete team member permanently?</DialogTitle>
+            <DialogDescription>Remove {deleting?.fullName}'s login account from MongoDB. They will lose access immediately on subsequent authenticated requests. This cannot be undone. Tasks, EOD reports, interview records, assignment history and activity logs are retained.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <p className="text-sm break-all">Account: <strong>{deleting?.email}</strong></p>
+            <Label htmlFor="delete-confirm-email">Type the account email to confirm</Label>
+            <Input id="delete-confirm-email" autoComplete="off" spellCheck={false} value={confirmationEmail} disabled={remove.isPending} onChange={e=>setConfirmationEmail(e.target.value)}/>
+            {remove.error&&<p role="alert" className="text-sm text-red-600">{remove.error.message}</p>}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" disabled={remove.isPending} onClick={()=>{setDeleting(null);setConfirmationEmail("");}}>Cancel</Button>
+            <Button variant="destructive" disabled={!canDelete||remove.isPending||!!teamQ.error} onClick={()=>remove.mutate()}>{remove.isPending?"Deleting…":"Permanently delete"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <form
@@ -425,7 +467,7 @@ function AdminTeamPage() {
                   className={passwordError ? "text-xs text-red-600" : "text-xs text-slate-500"}
                 >
                   {passwordError ||
-                    "Use 10 to 200 characters with an uppercase letter, a lowercase letter, and a number."}
+                    "Use at least 15 characters, including uppercase, lowercase and a number, within the 72-byte hashing limit."}
                 </p>
               </div>
               {editing ? (
