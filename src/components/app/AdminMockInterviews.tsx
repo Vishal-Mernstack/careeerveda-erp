@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import { candidateActivityScope } from "@/lib/crm-policy";
 import { useSessionProfile } from "@/lib/auth/session-context";
 import { MockSheetSharing } from "@/components/app/MockSheetSharing";
 import { CalendarDays, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Database, FileUp, Filter, Pencil, RefreshCw, Search, Users, AlertCircle } from "lucide-react";
@@ -39,6 +40,7 @@ function withinDateRange(value:string,from:string,to:string){
 export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"candidates"|"shared"}={}){
   const qc=useQueryClient();
   const profile=useSessionProfile();
+  const scope=candidateActivityScope(profile);
   const isAdmin=profile.role==="admin"&&mode!=="shared";
   const [detailId,setDetailId]=useState<string|null>(null);
   const [assignment,setAssignment]=useState<StoredRecord|null>(null);
@@ -123,16 +125,17 @@ export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"can
   const canEditRecord=(r:StoredRecord)=>!q.error&&(r.recordAccess==="admin"||r.recordAccess==="edit");
   const canEdit=records.some(canEditRecord);
   useEffect(()=>{if(editing&&!records.some(r=>r.recordId===editing.record.recordId&&canEditRecord(r)))setEditing(null);if(rowEdit&&!records.some(r=>r.recordId===rowEdit.record.recordId&&canEditRecord(r)))setRowEdit(null);},[q.data,q.error,editing,rowEdit]);
-  const invalidDateRange=Boolean((dateRanges.callingFrom&&dateRanges.callingTo&&dateRanges.callingFrom>dateRanges.callingTo)||(dateRanges.interviewFrom&&dateRanges.interviewTo&&dateRanges.interviewFrom>dateRanges.interviewTo));
+  const filterAllowed=(key:string)=>["callingDate","callingStatus","whatsappStatus"].includes(key)?scope.calling:["date","timeSlot","interviewState","interviewer","attempt"].includes(key)?scope.interviews:true;
+  const invalidDateRange=Boolean((scope.calling&&dateRanges.callingFrom&&dateRanges.callingTo&&dateRanges.callingFrom>dateRanges.callingTo)||(scope.interviews&&dateRanges.interviewFrom&&dateRanges.interviewTo&&dateRanges.interviewFrom>dateRanges.interviewTo));
   const owners=[...new Map(records.flatMap(r=>r.assignments.map(a=>[a.userId,a] as const))).values()].sort((a,b)=>a.name.localeCompare(b.name));
   const assignedCount=records.filter(r=>r.assignments.length>0).length;
   const myCount=records.filter(r=>r.assignments.some(a=>a.userId===profile.id)).length;
-  const filtered=records.filter(r=>(!ownerFilter||(ownerFilter==="unassigned"?r.assignments.length===0:r.assignments.some(a=>a.userId===ownerFilter)))&&(!assignedOnly||r.assignments.some(a=>a.userId===profile.id))&&!invalidDateRange&&withinDateRange(r.callingDate,dateRanges.callingFrom,dateRanges.callingTo)&&withinDateRange(r.date,dateRanges.interviewFrom,dateRanges.interviewTo)&&(!missingOnly||r.missingFields.length>0)&&Object.entries(filters).every(([key,value])=>!value||normalizeSheetText(displayMockValue(r[key as keyof typeof filters]))===value)&&(!search.trim()||Object.entries(r).some(([key,v])=>key!=="sourceVersion"&&normalizeSheetText(String(v)).includes(normalizeSheetText(search)))));
+  const filtered=records.filter(r=>(!ownerFilter||(ownerFilter==="unassigned"?r.assignments.length===0:r.assignments.some(a=>a.userId===ownerFilter)))&&(!assignedOnly||r.assignments.some(a=>a.userId===profile.id))&&!invalidDateRange&&(!scope.calling||withinDateRange(r.callingDate,dateRanges.callingFrom,dateRanges.callingTo))&&(!scope.interviews||withinDateRange(r.date,dateRanges.interviewFrom,dateRanges.interviewTo))&&(!missingOnly||r.missingFields.length>0)&&Object.entries(filters).every(([key,value])=>!filterAllowed(key)||!value||normalizeSheetText(displayMockValue(r[key as keyof typeof filters]))===value)&&(!search.trim()||Object.entries(r).some(([key,v])=>key!=="sourceVersion"&&normalizeSheetText(String(v)).includes(normalizeSheetText(search)))));
   const pages=Math.max(1,Math.ceil(filtered.length/pageSize));
   const current=Math.min(page,pages-1);
   const summary=q.data?.summary;
   const busy=save.isPending||rowSave.isPending;
-  const activeFilters=Object.values(filters).filter(Boolean).length+Number(missingOnly)+Number(assignedOnly)+Number(Boolean(ownerFilter))+Number(Boolean(dateRanges.callingFrom||dateRanges.callingTo))+Number(Boolean(dateRanges.interviewFrom||dateRanges.interviewTo));
+  const activeFilters=Object.entries(filters).filter(([key,value])=>filterAllowed(key)&&Boolean(value)).length+Number(missingOnly)+Number(assignedOnly)+Number(Boolean(ownerFilter))+Number(scope.calling&&Boolean(dateRanges.callingFrom||dateRanges.callingTo))+Number(scope.interviews&&Boolean(dateRanges.interviewFrom||dateRanges.interviewTo));
   const resetFilters=()=>{setFilters({interviewState:"",callingStatus:"",whatsappStatus:"",course:"",month:"",interviewer:"",callingDate:"",date:"",timeSlot:"",attempt:""});setSearch("");setMissingOnly(false);setAssignedOnly(false);setOwnerFilter("");setDateRanges(EMPTY_DATE_RANGES);setPage(0);};
   const openRecord=(r:StoredRecord)=>{if(!canEditRecord(r))return;setEditing(null);save.reset();rowSave.reset();setRowEdit({record:r,values:Object.fromEntries(fields.map(([field])=>[field,r[field]]))});};
   const startAssignment=(r:StoredRecord)=>{
@@ -146,7 +149,7 @@ export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"can
   </div>;
   const ownerLabels=(r:StoredRecord)=><div className="space-y-1.5">{r.assignments.length?r.assignments.map(a=><div key={a.userId} className="max-w-full space-y-1"><span className="inline-block rounded-md border bg-muted/40 px-2 py-1 text-xs" title={(a.department??"Team")+": "+a.name}>{a.department??"Team"}: {a.name}{a.userId===profile.id?" (you)":""} · {a.permission==="edit"?"Editor":a.permission==="view"?"Viewer":"Legacy assignment"}</span>{a.message&&(isAdmin||a.userId===profile.id)&&<div className="whitespace-pre-wrap break-words rounded border-l-2 border-blue-400 bg-muted/30 px-2 py-1 text-xs"><span className="font-semibold">Instructions: </span>{a.message}</div>}</div>):<span className="text-xs text-muted-foreground">Unassigned</span>}</div>;
   const filterLabels:Record<keyof typeof filters,string>={interviewState:"Interview state",callingStatus:"Calling status",whatsappStatus:"WhatsApp status",course:"Course",month:"Intake month",interviewer:"Interviewer",callingDate:"Calling date",date:"Booked interview date",timeSlot:"Time slot",attempt:"Mock attempt"};
-  const availableFilters=(Object.keys(filters) as (keyof typeof filters)[]).filter(key=>key==="callingDate"||key==="date"||key==="timeSlot"||records.some(r=>Boolean(r[key]))||Boolean(filters[key]));
+  const availableFilters=(Object.keys(filters) as (keyof typeof filters)[]).filter(key=>filterAllowed(key)&&(key==="callingDate"||key==="date"||key==="timeSlot"||records.some(r=>Boolean(r[key]))||Boolean(filters[key])));
   const pill=(value:string)=>{
     const key=normalizeSheetText(value);
     const tone=key==="booked"||key.startsWith("booked (")?"border-blue-200 bg-blue-50 text-blue-800":key==="completed"||key==="passed"?"border-emerald-200 bg-emerald-50 text-emerald-800":key.includes("pending")||key.includes("dnp")||key.includes("rescheduled")?"border-amber-200 bg-amber-50 text-amber-800":key.includes("closed")||key.includes("cancelled")||key.includes("not interested")?"border-red-200 bg-red-50 text-red-800":"border-border bg-muted text-muted-foreground";
@@ -160,7 +163,7 @@ export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"can
   const metrics=[
     {label:mode==="shared"?"Shared candidates":"Candidate records",value:summary?.records,icon:Users,tone:"bg-blue-50 text-blue-700"},
     {label:"Booked calls",value:summary?.booked,icon:CalendarDays,tone:"bg-indigo-50 text-indigo-700"},
-    {label:"Completed",value:summary?.completed,icon:CheckCircle2,tone:"bg-emerald-50 text-emerald-700"},
+    {label:scope.interviews?"Completed":"Calling date recorded",value:scope.interviews?summary?.completed:records.filter(r=>isCalendarDate(r.callingDate)).length,icon:CheckCircle2,tone:"bg-emerald-50 text-emerald-700"},
     {label:mode==="shared"?"Editable candidates":"Needs review",value:mode==="shared"?records.filter(canEditRecord).length:summary?.needsReview,icon:AlertCircle,tone:"bg-amber-50 text-amber-700"},
   ];
   return <Card className="min-w-0 overflow-hidden border-border shadow-none">
@@ -170,6 +173,7 @@ export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"can
           <div className="flex flex-wrap items-center gap-2"><CardTitle className="text-xl tracking-tight">{mode==="shared"?"Shared candidates":mode==="candidates"?"Candidate management":"Mock interview operations"}</CardTitle><span className="inline-flex items-center gap-1.5 rounded-full border bg-muted/50 px-2.5 py-1 text-xs text-muted-foreground"><Database className="size-3"/> MongoDB</span></div>
           <p className="text-sm text-muted-foreground">{mode==="shared"?"Only candidates explicitly shared with you are shown. Your permission applies to each individual record.":mode==="candidates"?"Search, assign and manage candidates. Switch to the spreadsheet to see every original field.":"Manage candidate outreach, interview bookings and feedback in one place."}</p>
           <p className="text-xs text-muted-foreground">{q.data?"Last database read: "+new Date(q.data.generatedAt).toLocaleString():"Sheet9 · Imported records"}{q.data&&!q.error?" · "+(mode==="shared"?"Individual access":q.data.access==="admin"?"Owner":q.data.access==="edit"?"Editor":"Viewer"):""}{q.isFetching?" · Refreshing…":""}</p>
+          {scope.calling!==scope.interviews&&<p className="text-xs font-medium text-muted-foreground">{scope.calling?"Backend · Calling activity filters":"HR · Interview schedule filters"}</p>}
         </div>
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" onClick={()=>void q.refetch()} disabled={q.isFetching}><RefreshCw className={q.isFetching?"animate-spin":""}/> Refresh</Button>
@@ -202,13 +206,13 @@ export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"can
             <Button type="button" variant="outline" aria-expanded={showFilters} onClick={()=>setShowFilters(v=>!v)}><Filter/> Filters{activeFilters?" ("+activeFilters+")":""}</Button>
             {(activeFilters>0||search)&&<Button type="button" variant="ghost" onClick={resetFilters}>Clear all</Button>}
           </div>
-          <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant={assignedOnly?"default":"outline"} onClick={()=>{setAssignedOnly(v=>!v);setOwnerFilter("");setPage(0);}}>Assigned to me ({myCount})</Button>{[["","All call statuses"],["booked","Booked"],["pending","Pending"],["NA","No call status"]].map(([value,label])=><Button key={label} type="button" size="sm" variant={filters.callingStatus===normalizeSheetText(value)?"default":"outline"} onClick={()=>{setFilters(prev=>({...prev,callingStatus:normalizeSheetText(value)}));setPage(0);}}>{label}</Button>)}</div>
+          <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant={assignedOnly?"default":"outline"} onClick={()=>{setAssignedOnly(v=>!v);setOwnerFilter("");setPage(0);}}>Assigned to me ({myCount})</Button>{scope.calling&&[["","All call statuses"],["booked","Booked"],["pending","Pending"],["NA","No call status"]].map(([value,label])=><Button key={label} type="button" size="sm" variant={filters.callingStatus===normalizeSheetText(value)?"default":"outline"} onClick={()=>{setFilters(prev=>({...prev,callingStatus:normalizeSheetText(value)}));setPage(0);}}>{label}</Button>)}</div>
           <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-muted/20 p-3">
             <label className="min-w-48 flex-1 space-y-1 text-xs font-medium">Assigned employee<select className="block h-9 w-full rounded-md border bg-background px-2 text-sm font-normal" value={ownerFilter} onChange={e=>{setOwnerFilter(e.target.value);setAssignedOnly(false);setPage(0);}}><option value="">All employees / unassigned</option><option value="unassigned">Unassigned ({records.length-assignedCount})</option>{owners.map(a=><option key={a.userId} value={a.userId}>{a.name} · {a.department}</option>)}</select></label>
             <span className="pb-2 text-xs text-muted-foreground">{assignedCount} assigned · {records.length-assignedCount} unassigned</span>
           </div>
-          <div className="grid gap-3 lg:grid-cols-2">
-            {([{title:"Calling activity",field:"callingDate",from:"callingFrom",to:"callingTo"},{title:"Interview schedule",field:"date",from:"interviewFrom",to:"interviewTo"}] as const).map(({title,field,from,to})=>{
+          <div className={"grid gap-3 "+(scope.calling&&scope.interviews?"lg:grid-cols-2":"grid-cols-1")}>
+            {([{title:"Calling activity",field:"callingDate",from:"callingFrom",to:"callingTo"},{title:"Interview schedule",field:"date",from:"interviewFrom",to:"interviewTo"}] as const).filter(item=>item.field==="callingDate"?scope.calling:scope.interviews).map(({title,field,from,to})=>{
               const datedCount=filtered.filter(r=>isCalendarDate(r[field])).length;
               const missingCount=filtered.filter(r=>!r[field]).length;
               const invalidCount=filtered.length-datedCount-missingCount;
