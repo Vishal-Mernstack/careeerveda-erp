@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireAuth, requireSessionProfile, type SessionUser, type UserDoc } from "./auth";
 import { assertAdmin } from "./guards";
-import { assertMockSheetAccess, mockSheetAccess } from "./mock-access";
+import { mockSheetAccess } from "./mock-access";
 import { requireSameOrigin, withSecurity, AppError } from "./security";
 import { getCollection, parseObjectId } from "./mongo";
 import { logActivity } from "./activity";
@@ -35,7 +35,7 @@ function serializeRows(docs:Doc[],profile:SessionUser,sheetAccess:"admin"|"edit"
  const records=docs.sort((a,b)=>Number(a.serial)-Number(b.serial)).flatMap(doc=>{
    const access=mockCandidateAccess(profile,doc.assignments??[],sheetAccess,sharedOnly);
    if(access==="none")return [];
-   const assignments=(doc.assignments??[]).filter(a=>profile.role==="admin"||a.userId===profile.id);
+   const assignments:MockAssignment[]=(doc.assignments??[]).filter(a=>profile.role==="admin"||a.userId===profile.id&&a.department===profile.department);
    const visibleCells=maskMockCells(profile,doc.cells);
    return parseMockSheet(dataset,[headers,visibleCells]).records.map(record=>({...record,editableFields:record.editableFields.filter(field=>canEditMockField(profile,assignments,field)),recordId:doc._id,version:doc.version,rowNumber:Number(doc.serial)+1,sourceVersion:"",assignments,recordAccess:access}));
  });
@@ -43,8 +43,9 @@ function serializeRows(docs:Doc[],profile:SessionUser,sheetAccess:"admin"|"edit"
 }
 export const listMongoMockRows=createServerFn({method:"GET"}).middleware([requireAuth]).handler(withSecurity(async ({context}:{context:Context})=>{
  const profile=await requireSessionProfile(context);
- const access=await assertMockSheetAccess(profile);
- const docs=await (await collection()).find({}).sort({_id:1}).limit(5001).toArray();
+ const access=await mockSheetAccess(profile);
+ const filter=profile.role==="admin"?{}:{assignments:{$elemMatch:{userId:profile.id,department:profile.department,...(access==="view"||access==="edit"?{}:{permission:{$in:["view","edit"]}})}}};
+ const docs=await (await collection()).find(filter).sort({_id:1}).limit(5001).toArray();
  if(docs.length>5000)throw new AppError("Dataset exceeds dashboard limit; server pagination required",400);
  return serializeRows(docs,profile,access);
 }));
@@ -53,14 +54,14 @@ export const listSharedMockCandidates=createServerFn({method:"GET"}).middleware(
  if(!profile.active)throw new AppError("Forbidden",403);
  const sheetAccess=await mockSheetAccess(profile);
  const hasSheet=sheetAccess==="admin"||sheetAccess==="edit"||sheetAccess==="view";
- const recipient=hasSheet?{userId:profile.id}:{userId:profile.id,permission:{$in:["view","edit"]}};
+ const recipient=hasSheet?{userId:profile.id,department:profile.department}:{userId:profile.id,department:profile.department,permission:{$in:["view","edit"]}};
  const docs=await (await collection()).find({assignments:{$elemMatch:recipient}}).sort({_id:1}).limit(5001).toArray();
  if(docs.length>5000)throw new AppError("Shared dataset exceeds dashboard limit",400);
  return serializeRows(docs,profile,sheetAccess,true);
 }));
 async function getEditableCandidate(profile:SessionUser,recordId:string,version:number){
  const col=await collection();
- const doc=await col.findOne({_id:recordId});
+ const doc=await col.findOne({_id:recordId,...(profile.role==="admin"?{}:{assignments:{$elemMatch:{userId:profile.id,department:profile.department}}})});
  const access=mockCandidateAccess(profile,doc?.assignments??[],await mockSheetAccess(profile));
  if(!doc||(access!=="admin"&&access!=="edit"))throw new AppError("Forbidden: Candidate edit access required",403);
  if(doc.version!==version)throw new AppError("Record changed; refresh before editing",409);
