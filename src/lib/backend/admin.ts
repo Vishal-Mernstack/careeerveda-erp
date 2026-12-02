@@ -4,6 +4,7 @@ import { z } from "zod";
 import { memberPassword } from "@/lib/member-password";
 import { APP_ROLES, DEPARTMENTS, normalizeNavPermissions, todayIsoDate } from "@/lib/domain";
 import { requireAuth, requireSessionProfile, type UserDoc } from "./auth";
+import { logActivity } from "./activity";
 import { assertAdmin } from "./guards";
 import { getCollection, newObjectId, parseObjectId } from "./mongo";
 import { AppError, requireSameOrigin, withSecurity } from "./security";
@@ -151,6 +152,7 @@ export const createTeamMember = createServerFn({ method: "POST" })
           _id: await newObjectId(),
           email,
           passwordHash: await bcrypt.hash(data.password, 12),
+          authVersion:crypto.randomUUID(),
           fullName: data.fullName,
           department: data.department,
           role: data.role,
@@ -159,7 +161,9 @@ export const createTeamMember = createServerFn({ method: "POST" })
           createdAt: now,
           updatedAt: now,
         };
+        await users.createIndex({email:1},{unique:true});
         await users.insertOne(user);
+        await logActivity({actorId:profile.id,action:"security_account_created",entityType:"user",entityId:String(user._id)});
         return serializeUser(user);
       },
     ),
@@ -226,9 +230,18 @@ export const updateTeamMember = createServerFn({ method: "POST" })
         if (data.navPermissions) {
           update.navPermissions = normalizeNavPermissions(data.navPermissions);
         }
-        if (data.password) update.passwordHash = await bcrypt.hash(data.password, 12);
-
-        await users.updateOne({ _id: targetId }, { $set: update });
+        if (data.password) {
+          update.passwordHash=await bcrypt.hash(data.password,12);
+          update.authVersion=crypto.randomUUID();
+        }
+        const sensitiveChange=Boolean(data.password)||target.email!==email||target.role!==data.role||target.department!==data.department||(target.active!==false)!==data.active||Boolean(data.navPermissions);
+        // Existing seeded accounts remain blocked until a password is actually reset.
+        if(sensitiveChange&&(target.authVersion||data.password))update.authVersion=crypto.randomUUID();
+        await users.createIndex({email:1},{unique:true});
+        const changed=await users.updateOne({_id:targetId,updatedAt:target.updatedAt},{$set:update});
+        if(!changed.matchedCount)throw new AppError("Account changed; refresh and retry",409);
+        if(sensitiveChange)await (await getCollection<{userId:string}>("auth_sessions")).deleteMany({userId:String(targetId)});
+        await logActivity({actorId:profile.id,action:"security_account_updated",entityType:"user",entityId:String(targetId),details:{sessionsRevoked:sensitiveChange,passwordChanged:Boolean(data.password)}});
         const updated = await users.findOne({ _id: targetId });
         if (!updated) throw new AppError("Team member not found after update", 404);
         return serializeUser(updated);
