@@ -171,19 +171,7 @@ async function assertCompanyAccess(
   }
 }
 
-export async function assertCanUpdateCompanyRow(
-  profile: SessionUser,
-  { rowNumber, sheetName }: { rowNumber: number; sheetName?: string | null },
-) {
-  if (profile.role === "admin") return;
-  const identity = await getCompanyRowIdentity(rowNumber, sheetName);
-  const company = {
-    companyId: identity.companyId,
-    name: identity.companyName,
-    rowNumber,
-  };
-  await assertCompanyAccess(profile, company, true);
-}
+export async function assertCanUpdateCompanyRow(profile:SessionUser,_selection:{rowNumber:number;sheetName?:string|null}){assertAdmin(profile);}
 
 export const shareCompanyWithRecipient = createServerFn({ method: "POST" })
   .middleware([requireAuth, requireSameOrigin])
@@ -473,6 +461,7 @@ export const updateSharedCompanyRow = createServerFn({ method: "POST" })
         };
       }) => {
         const profile = await requireSessionProfile(context);
+        assertAdmin(profile);
         const sheetName = await resolveSheetName(data.sheetName);
         await assertCanUpdateCompanyRow(profile, {
           rowNumber: data.rowNumber,
