@@ -47,7 +47,7 @@ const adminNav: NavItem[] = [
   { to: "/admin/activity", label: "Activity Logs", icon: Activity },
   { to: "/candidates", label: "Candidates", icon: ContactRound },
   { to: "/admin/companies", label: "Companies", icon: Building2 },
-  { to: "/students", label: "students", icon: UsersRound },
+  { to: "/students", label: "Students", icon: UsersRound },
   { to: "/sheets", label: "Google Sheets", icon: Sheet },
   hrInterviewsNav,
   { to: "/admin/settings", label: "Settings", icon: Settings },
@@ -61,7 +61,6 @@ const memberNav: NavItem[] = [
   { to: "/app/activity", label: "My Activity", icon: Activity },
   { to: "/app/shared", label: "Shared With Me", icon: Share2 },
   { to: "/candidates", label: "Candidates", icon: ContactRound, permission: "candidates" },
-  { to: "/students", label: "students", icon: UsersRound, permission: "sheets" },
   { to: "/sheets", label: "Google Sheets", icon: Sheet, permission: "sheets" },
   hrInterviewsNav,
 ];
