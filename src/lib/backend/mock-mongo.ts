@@ -1,14 +1,15 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { requireAuth, requireSessionProfile, type SessionUser } from "./auth";
+import { requireAuth, requireSessionProfile, type SessionUser, type UserDoc } from "./auth";
 import { assertAdmin } from "./guards";
 import { assertMockSheetAccess } from "./mock-access";
 import { requireSameOrigin, withSecurity, AppError } from "./security";
-import { getCollection } from "./mongo";
+import { getCollection, parseObjectId } from "./mongo";
 import { logActivity } from "./activity";
 import { parseMockSheet, SHEET9_HEADERS, resolveMockColumn, summarizeMockRecords, type MockField } from "@/lib/mock-sheet";
+import { mockWorkflowError, type MockAssignment } from "@/lib/mock-workflow";
 type Context={user?:SessionUser;userId?:string};
-type Doc={_id:string;serial:string;cells:string[];version:number;updatedAt:Date;updatedBy:string};
+type Doc={_id:string;serial:string;cells:string[];version:number;updatedAt:Date;updatedBy:string;assignments?:MockAssignment[]};
 const collection=()=>getCollection<Doc>("crm_mock_interviews");
 const headers=[...SHEET9_HEADERS];
 const dataset="Sheet9";
@@ -28,10 +29,11 @@ export const importMongoMockRows=createServerFn({method:"POST"}).middleware([req
  return {inserted:result.upsertedCount,existing:result.matchedCount};
 }));
 export const listMongoMockRows=createServerFn({method:"GET"}).middleware([requireAuth]).handler(withSecurity(async ({context}:{context:Context})=>{
- const access=await assertMockSheetAccess(await requireSessionProfile(context));
+ const profile=await requireSessionProfile(context);
+ const access=await assertMockSheetAccess(profile);
  const docs=await (await collection()).find({}).sort({_id:1}).limit(5001).toArray();
  if(docs.length>5000)throw new AppError("Dataset exceeds dashboard limit; server pagination required",400);
- const records=docs.sort((a,b)=>Number(a.serial)-Number(b.serial)).flatMap(doc=>parseMockSheet(dataset,[headers,doc.cells]).records.map(record=>({...record,recordId:doc._id,version:doc.version,rowNumber:Number(doc.serial)+1,sourceVersion:""})));
+ const records=docs.sort((a,b)=>Number(a.serial)-Number(b.serial)).flatMap(doc=>parseMockSheet(dataset,[headers,doc.cells]).records.map(record=>({...record,recordId:doc._id,version:doc.version,rowNumber:Number(doc.serial)+1,sourceVersion:"",assignments:doc.assignments??[]})));
  return {access,records,summary:summarizeMockRecords(records),generatedAt:new Date().toISOString()};
 }));
 export const updateMongoMockField=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(z.object({recordId:z.string().regex(/^Sheet9:[1-9][0-9]{0,8}$/),version:z.number().int().positive(),field:z.string().max(40),value:z.string().max(2000)})).handler(withSecurity(async ({context,data}:{context:Context;data:{recordId:string;version:number;field:string;value:string}})=>{
@@ -43,6 +45,9 @@ export const updateMongoMockField=createServerFn({method:"POST"}).middleware([re
  const doc=await col.findOne({_id:data.recordId,version:data.version});
  if(!doc)throw new AppError("Record changed; refresh before editing",409);
  const cells=[...doc.cells];cells[column]=/^(na|n\/a)$/i.test(data.value.trim())?"":data.value.trim();
+
+ const workflowError=mockWorkflowError(profile,doc.assignments??[],doc.cells[12]??"",cells[12]??"",[data.field as MockField],cells[13]??"");
+ if(workflowError)throw new AppError(workflowError,403);
  if(!parseMockSheet(dataset,[headers,cells]).records.length)throw new AppError("Keep at least one candidate identity field",400);
  const result=await col.updateOne({_id:doc._id,version:doc.version},{$set:{cells,updatedAt:new Date(),updatedBy:profile.id},$inc:{version:1}});
  if(!result.matchedCount)throw new AppError("Record changed; refresh before editing",409);
@@ -68,9 +73,35 @@ export const updateMongoMockRecord=createServerFn({method:"POST"}).middleware([r
    if(index<1)throw new AppError("Invalid editable column",400);
    cells[index]=/^(na|n\/a)$/i.test(change.value.trim())?"":change.value.trim();
  }
+
+ const workflowError=mockWorkflowError(profile,doc.assignments??[],doc.cells[12]??"",cells[12]??"",[...seen] as MockField[],cells[13]??"");
+ if(workflowError)throw new AppError(workflowError,403);
  if(!parseMockSheet(dataset,[headers,cells]).records.length)throw new AppError("Keep at least one candidate identity field",400);
  const result=await col.updateOne({_id:doc._id,version:doc.version},{$set:{cells,updatedAt:new Date(),updatedBy:profile.id},$inc:{version:1}});
  if(!result.matchedCount)throw new AppError("Record changed; refresh and reopen the editor",409);
  await logActivity({actorId:profile.id,action:"mock_mongo_edit",entityType:"mock_interviews",entityId:doc._id,details:{fields:[...seen]}});
+ return {ok:true};
+}));
+
+export const assignMongoMockCandidate=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(z.object({
+ recordId:z.string().regex(/^Sheet9:[1-9][0-9]{0,8}$/),version:z.number().int().positive(),department:z.enum(["HR","Backend"]),userId:z.string().regex(/^[a-fA-F0-9]{24}$/).nullable()
+})).handler(withSecurity(async ({context,data}:{context:Context;data:{recordId:string;version:number;department:"HR"|"Backend";userId:string|null}})=>{
+ const profile=await requireSessionProfile(context);assertAdmin(profile);
+ const col=await collection();
+ const doc=await col.findOne({_id:data.recordId,version:data.version});
+ if(!doc)throw new AppError("Record changed; refresh before assigning",409);
+ const assignments=(doc.assignments??[]).filter(a=>a.department!==data.department);
+ if(data.userId){
+   const id=await parseObjectId(data.userId);
+   if(!id)throw new AppError("Invalid employee",400);
+   const user=await (await getCollection<UserDoc>("users")).findOne({_id:id,active:{$ne:false},role:"member",department:data.department});
+   if(!user)throw new AppError("Select an active member of the correct department",400);
+   const grant=await (await getCollection<{_id:string;permission:string}>("crm_mock_interview_access")).findOne({_id:String(user._id),permission:"edit"});
+   if(!grant)throw new AppError("Give this employee Editor access using Share Sheet first",400);
+   assignments.push({userId:String(user._id),name:user.fullName,department:data.department,assignedBy:profile.id,assignedAt:new Date().toISOString()});
+ }
+ const result=await col.updateOne({_id:doc._id,version:doc.version},{$set:{assignments,updatedAt:new Date(),updatedBy:profile.id},$inc:{version:1}});
+ if(!result.matchedCount)throw new AppError("Record changed; refresh before assigning",409);
+ await logActivity({actorId:profile.id,action:"mock_candidate_assigned",entityType:"mock_interviews",entityId:doc._id,details:{department:data.department,recipientId:data.userId}});
  return {ok:true};
 }));
