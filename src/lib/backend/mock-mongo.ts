@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireAuth, requireSessionProfile, type SessionUser } from "./auth";
 import { assertAdmin } from "./guards";
+import { assertMockSheetAccess } from "./mock-access";
 import { requireSameOrigin, withSecurity, AppError } from "./security";
 import { getCollection } from "./mongo";
 import { logActivity } from "./activity";
@@ -27,14 +28,14 @@ export const importMongoMockRows=createServerFn({method:"POST"}).middleware([req
  return {inserted:result.upsertedCount,existing:result.matchedCount};
 }));
 export const listMongoMockRows=createServerFn({method:"GET"}).middleware([requireAuth]).handler(withSecurity(async ({context}:{context:Context})=>{
- assertAdmin(await requireSessionProfile(context));
+ const access=await assertMockSheetAccess(await requireSessionProfile(context));
  const docs=await (await collection()).find({}).sort({_id:1}).limit(5001).toArray();
  if(docs.length>5000)throw new AppError("Dataset exceeds dashboard limit; server pagination required",400);
  const records=docs.sort((a,b)=>Number(a.serial)-Number(b.serial)).flatMap(doc=>parseMockSheet(dataset,[headers,doc.cells]).records.map(record=>({...record,recordId:doc._id,version:doc.version,rowNumber:Number(doc.serial)+1,sourceVersion:""})));
- return {records,summary:summarizeMockRecords(records),generatedAt:new Date().toISOString()};
+ return {access,records,summary:summarizeMockRecords(records),generatedAt:new Date().toISOString()};
 }));
 export const updateMongoMockField=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(z.object({recordId:z.string().regex(/^Sheet9:[1-9][0-9]{0,8}$/),version:z.number().int().positive(),field:z.string().max(40),value:z.string().max(2000)})).handler(withSecurity(async ({context,data}:{context:Context;data:{recordId:string;version:number;field:string;value:string}})=>{
- const profile=await requireSessionProfile(context);assertAdmin(profile);
+ const profile=await requireSessionProfile(context);await assertMockSheetAccess(profile,true);
  if(!Object.prototype.hasOwnProperty.call({name:1,phone:1,email:1,course:1,month:1,callingDate:1,message:1,callingStatus:1,callingRemark:1,date:1,timeSlot:1,status:1,cancellationReason:1,feedback:1,cvReceived:1},data.field))throw new AppError("Field is not editable",400);
  const column=resolveMockColumn(headers,data.field as MockField);
  if(column<1)throw new AppError("Field is not editable",400);
@@ -54,7 +55,7 @@ export const updateMongoMockRecord=createServerFn({method:"POST"}).middleware([r
  recordId:z.string().regex(/^Sheet9:[1-9][0-9]{0,8}$/),version:z.number().int().positive(),
  changes:z.array(z.object({field:z.enum(editableFields),value:z.string().max(2000)})).min(1).max(15)
 })).handler(withSecurity(async ({context,data}:{context:Context;data:{recordId:string;version:number;changes:{field:typeof editableFields[number];value:string}[]}})=>{
- const profile=await requireSessionProfile(context);assertAdmin(profile);
+ const profile=await requireSessionProfile(context);await assertMockSheetAccess(profile,true);
  const col=await collection();
  const doc=await col.findOne({_id:data.recordId,version:data.version});
  if(!doc)throw new AppError("Record changed; refresh and reopen the editor",409);
