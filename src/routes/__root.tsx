@@ -9,6 +9,9 @@ import {
   type ErrorComponentProps,
 } from "@tanstack/react-router";
 import { useEffect, type ReactNode } from "react";
+import { createServerOnlyFn } from "@tanstack/react-start";
+import { buildNonceCsp } from "@/lib/csp";
+import { isProduction } from "@/lib/backend/security";
 import { Toaster } from "@/components/ui/sonner";
 
 import appCss from "../styles.css?url";
@@ -74,7 +77,17 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
   );
 }
 
+const documentSecurityHeaders = createServerOnlyFn((nonce?: string) => {
+  if (!isProduction() || !nonce) return {};
+  const policy = buildNonceCsp(nonce);
+  // Report-only is an explicit diagnostic mode, not the production default.
+  return process.env["CSP_MODE"] === "report-only"
+    ? { "Content-Security-Policy-Report-Only": policy }
+    : { "Content-Security-Policy": policy };
+});
+
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+  headers: ({ ssr }) => documentSecurityHeaders(ssr?.nonce),
   head: () => ({
     // Replace these placeholders with the app's name and description when first building the app.
     // Each content route, / included, must still set its own head(). Never add og:image or
