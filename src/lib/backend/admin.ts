@@ -252,3 +252,60 @@ export const updateTeamMember = createServerFn({ method: "POST" })
       },
     ),
   );
+
+
+const deleteMemberSchema = z.object({
+  id: z.string().regex(/^[a-f\d]{24}$/i),
+  confirmationEmail: z.string().trim().email().max(200),
+}).strict();
+
+/** Remove the login account, not the historical CRM records linked to its ID. */
+export const deleteTeamMember = createServerFn({ method: "POST" })
+  .middleware([requireAuth, requireSameOrigin])
+  .validator(deleteMemberSchema)
+  .handler(withSecurity(async ({ context, data }: {
+    context: AuthContext;
+    data: z.infer<typeof deleteMemberSchema>;
+  }) => {
+    const profile = await requireSessionProfile(context);
+    assertAdmin(profile);
+    const targetId = await parseObjectId(data.id);
+    if (!targetId) throw new AppError("Invalid team member id", 400);
+    const targetKey = String(targetId);
+    if (targetKey === profile.id) throw new AppError("You cannot delete your own account", 403);
+    const users = await getCollection<UserDoc>("users");
+    const target = await users.findOne({ _id: targetId });
+    if (!target) throw new AppError("Team member not found", 404);
+    // Protect ALL admin accounts, even inactive ones. Only member accounts
+    // can be permanently removed through this endpoint.
+    if (target.role !== "member") throw new AppError("Administrator accounts cannot be deleted here", 403);
+    if (target.email.toLowerCase() !== data.confirmationEmail.toLowerCase()) {
+      throw new AppError("Confirmation email does not match this account", 400);
+    }
+    // Compare the role and account snapshot again atomically to prevent
+    // deleting an account that was promoted or edited after confirmation.
+    const result = await users.deleteOne({
+      _id: targetId, role: "member", email: target.email, updatedAt: target.updatedAt,
+    });
+    if (result.deletedCount !== 1) throw new AppError("Account changed. Refresh and confirm again.", 409);
+
+    // Auth middleware resolves the user from MongoDB on every protected
+    // request, so a missing user already invalidates every old session.
+    // Cleanup is best-effort and must not report a completed deletion as failed.
+    let cleanupComplete = true;
+    try {
+      await (await getCollection<{userId:string}>("auth_sessions")).deleteMany({ userId: targetKey });
+      await (await getCollection<{_id:string}>("crm_mock_interview_access")).deleteOne({ _id: targetKey });
+    } catch {
+      cleanupComplete = false;
+      console.warn("[account deletion] Session or legacy grant cleanup incomplete");
+    }
+    await logActivity({
+      actorId: profile.id,
+      action: "security_account_deleted",
+      entityType: "user",
+      entityId: targetKey,
+      details: { accountRole: "member", wasActive: target.active !== false, cleanupComplete },
+    });
+    return { ok: true, cleanupComplete };
+  }));
