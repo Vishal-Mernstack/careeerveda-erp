@@ -7,7 +7,7 @@ import { requireSameOrigin, withSecurity, AppError } from "./security";
 import { getCollection, parseObjectId } from "./mongo";
 import { logActivity } from "./activity";
 import { parseMockSheet, SHEET9_HEADERS, resolveMockColumn, summarizeMockRecords, type MockField } from "@/lib/mock-sheet";
-import { mockWorkflowError, type MockAssignment } from "@/lib/mock-workflow";
+import { mergeMockAssignments, mockWorkflowError, type MockAssignment } from "@/lib/mock-workflow";
 type Context={user?:SessionUser;userId?:string};
 type Doc={_id:string;serial:string;cells:string[];version:number;updatedAt:Date;updatedBy:string;assignments?:MockAssignment[]};
 const collection=()=>getCollection<Doc>("crm_mock_interviews");
@@ -33,7 +33,7 @@ export const listMongoMockRows=createServerFn({method:"GET"}).middleware([requir
  const access=await assertMockSheetAccess(profile);
  const docs=await (await collection()).find({}).sort({_id:1}).limit(5001).toArray();
  if(docs.length>5000)throw new AppError("Dataset exceeds dashboard limit; server pagination required",400);
- const records=docs.sort((a,b)=>Number(a.serial)-Number(b.serial)).flatMap(doc=>parseMockSheet(dataset,[headers,doc.cells]).records.map(record=>({...record,recordId:doc._id,version:doc.version,rowNumber:Number(doc.serial)+1,sourceVersion:"",assignments:doc.assignments??[]})));
+ const records=docs.sort((a,b)=>Number(a.serial)-Number(b.serial)).flatMap(doc=>parseMockSheet(dataset,[headers,doc.cells]).records.map(record=>({...record,recordId:doc._id,version:doc.version,rowNumber:Number(doc.serial)+1,sourceVersion:"",assignments:(doc.assignments??[]).map(a=>profile.role==="admin"||a.userId===profile.id?a:{userId:a.userId,name:a.name,department:a.department,assignedBy:a.assignedBy,assignedAt:a.assignedAt})})));
  return {access,records,summary:summarizeMockRecords(records),generatedAt:new Date().toISOString()};
 }));
 export const updateMongoMockField=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(z.object({recordId:z.string().regex(/^Sheet9:[1-9][0-9]{0,8}$/),version:z.number().int().positive(),field:z.string().max(40),value:z.string().max(2000)})).handler(withSecurity(async ({context,data}:{context:Context;data:{recordId:string;version:number;field:string;value:string}})=>{
@@ -83,25 +83,30 @@ export const updateMongoMockRecord=createServerFn({method:"POST"}).middleware([r
  return {ok:true};
 }));
 
-export const assignMongoMockCandidate=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(z.object({
- recordId:z.string().regex(/^Sheet9:[1-9][0-9]{0,8}$/),version:z.number().int().positive(),department:z.enum(["HR","Backend"]),userId:z.string().regex(/^[a-fA-F0-9]{24}$/).nullable()
-})).handler(withSecurity(async ({context,data}:{context:Context;data:{recordId:string;version:number;department:"HR"|"Backend";userId:string|null}})=>{
+const assignmentSchema=z.object({
+ recordId:z.string().regex(/^Sheet9:[1-9][0-9]{0,8}$/),
+ version:z.number().int().positive(),
+ userIds:z.array(z.string().regex(/^[a-f0-9]{24}$/)).max(100),
+ message:z.string().trim().max(2000).default("")
+});
+export const assignMongoMockCandidate=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(assignmentSchema).handler(withSecurity(async ({context,data}:{context:Context;data:z.infer<typeof assignmentSchema>})=>{
  const profile=await requireSessionProfile(context);assertAdmin(profile);
+ if(new Set(data.userIds).size!==data.userIds.length)throw new AppError("Duplicate employee selection",400);
+ if(data.message&&!data.userIds.length)throw new AppError("Select at least one employee to send instructions",400);
  const col=await collection();
  const doc=await col.findOne({_id:data.recordId,version:data.version});
  if(!doc)throw new AppError("Record changed; refresh before assigning",409);
- const assignments=(doc.assignments??[]).filter(a=>a.department!==data.department);
- if(data.userId){
-   const id=await parseObjectId(data.userId);
-   if(!id)throw new AppError("Invalid employee",400);
-   const user=await (await getCollection<UserDoc>("users")).findOne({_id:id,active:{$ne:false},role:"member",department:data.department});
-   if(!user)throw new AppError("Select an active member of the correct department",400);
-   const grant=await (await getCollection<{_id:string;permission:string}>("crm_mock_interview_access")).findOne({_id:String(user._id),permission:"edit"});
-   if(!grant)throw new AppError("Give this employee Editor access using Share Sheet first",400);
-   assignments.push({userId:String(user._id),name:user.fullName,department:data.department,assignedBy:profile.id,assignedAt:new Date().toISOString()});
- }
+ const ids=await Promise.all(data.userIds.map(id=>parseObjectId(id)));
+ const validIds=ids.filter((id):id is NonNullable<typeof id>=>Boolean(id));
+ const users=await (await getCollection<UserDoc>("users")).find({_id:{$in:validIds},active:{$ne:false},role:"member",department:{$in:["HR","Backend"]}}).toArray();
+ const grants=await (await getCollection<{_id:string;permission:string}>("crm_mock_interview_access")).find({_id:{$in:data.userIds},permission:"edit"}).toArray();
+ const editors=new Set(grants.map(g=>g._id));
+ const eligible:Pick<MockAssignment,"userId"|"name"|"department">[]=users.flatMap(u=>editors.has(String(u._id))&&(u.department==="HR"||u.department==="Backend")?[{userId:String(u._id),name:u.fullName,department:u.department}]:[]);
+ let assignments:MockAssignment[];
+ try{assignments=mergeMockAssignments(doc.assignments??[],data.userIds,eligible,data.message,profile.id,new Date().toISOString());}
+ catch(error){throw new AppError(error instanceof Error?error.message:"Invalid assignment",400);}
  const result=await col.updateOne({_id:doc._id,version:doc.version},{$set:{assignments,updatedAt:new Date(),updatedBy:profile.id},$inc:{version:1}});
  if(!result.matchedCount)throw new AppError("Record changed; refresh before assigning",409);
- await logActivity({actorId:profile.id,action:"mock_candidate_assigned",entityType:"mock_interviews",entityId:doc._id,details:{department:data.department,recipientId:data.userId}});
+ await logActivity({actorId:profile.id,action:"mock_candidate_assigned",entityType:"mock_interviews",entityId:doc._id,details:{recipientIds:data.userIds,removedIds:(doc.assignments??[]).filter(a=>!data.userIds.includes(a.userId)).map(a=>a.userId),hasMessage:Boolean(data.message)}});
  return {ok:true};
 }));
