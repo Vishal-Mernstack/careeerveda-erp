@@ -13,6 +13,7 @@ import {
   ContactRound,
   UsersRound,
   CalendarCheck2,
+  Building2,
 } from "lucide-react";
 import { logoutFn } from "@/lib/backend/auth";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -45,6 +46,7 @@ const adminNav: NavItem[] = [
   { to: "/admin/eods", label: "EOD Reports", icon: FileText },
   { to: "/admin/activity", label: "Activity Logs", icon: Activity },
   { to: "/candidates", label: "Candidates", icon: ContactRound },
+  { to: "/admin/companies", label: "Companies", icon: Building2 },
   { to: "/students", label: "students", icon: UsersRound },
   { to: "/sheets", label: "Google Sheets", icon: Sheet },
   hrInterviewsNav,
