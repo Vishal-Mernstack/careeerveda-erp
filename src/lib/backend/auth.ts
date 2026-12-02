@@ -59,7 +59,7 @@ function secret() {
 }
 
 function demoModeEnabled(){return false;}
-function needsCredentialRotation(doc:UserDoc){return doc.requiresPasswordReset===true||(!doc.authVersion&&(Boolean(doc.__seedTag)||/@simplesystem\.local$/i.test(doc.email)));}
+export function needsCredentialRotation(doc:UserDoc){return doc.requiresPasswordReset===true||(!doc.authVersion&&(isProduction()||Boolean(doc.__seedTag)||/@simplesystem\.local$/i.test(doc.email)));}
 function toSessionUser(doc: UserDoc): SessionUser {
   return {
     id: String(doc._id),
