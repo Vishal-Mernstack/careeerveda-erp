@@ -4,14 +4,16 @@ import { MockSheetSharing } from "@/components/app/MockSheetSharing";
 import { CalendarDays, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Database, FileUp, Filter, Pencil, RefreshCw, Search, Users, AlertCircle } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { importMongoMockRows, listMongoMockRows, updateMongoMockField, updateMongoMockRecord } from "@/lib/backend/mock-mongo";
+import { importMongoMockRows, listMongoMockRows, updateMongoMockField, updateMongoMockRecord, assignMongoMockCandidate } from "@/lib/backend/mock-mongo";
+import { listMockSheetRecipients } from "@/lib/backend/mock-access";
+import { MOCK_OUTCOMES, type MockAssignment } from "@/lib/mock-workflow";
 import { SHEET9_HEADERS } from "@/lib/mock-sheet";
 import { displayMockValue, type MockRecord, type MockField } from "@/lib/mock-sheet";
 import { normalizeSheetText } from "@/lib/sheet-quality";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-type StoredRecord=MockRecord & {recordId:string;version:number};
+type StoredRecord=MockRecord & {recordId:string;version:number;assignments:MockAssignment[]};
 const EMPTY_DATE_RANGES={callingFrom:"",callingTo:"",interviewFrom:"",interviewTo:""};
 function isCalendarDate(value:string){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
@@ -45,6 +47,23 @@ export function AdminMockInterviews(){
   const qc=useQueryClient();
   const profile=useSessionProfile();
   const isAdmin=profile.role==="admin";
+  const [assignment,setAssignment]=useState<StoredRecord|null>(null);
+  const [assignmentDepartment,setAssignmentDepartment]=useState<"HR"|"Backend">("HR");
+  const [recipient,setRecipient]=useState("");
+  const [assignedOnly,setAssignedOnly]=useState(false);
+  const recipients=useQuery({queryKey:["mock-sheet-recipients",profile.id],queryFn:()=>listMockSheetRecipients(),enabled:isAdmin&&Boolean(assignment)});
+  const assign=useMutation({mutationFn:()=>{
+    if(!assignment)throw new Error("Select a candidate");
+    return assignMongoMockCandidate({data:{recordId:assignment.recordId,version:assignment.version,department:assignmentDepartment,userId:recipient||null}});
+  },onSuccess:async()=>{setAssignment(null);await qc.invalidateQueries({queryKey:["admin-mock-interviews"]});}});
+  function fieldAllowed(r:StoredRecord,field:MockField,status=r.status){
+    if(isAdmin)return true;
+    if(!["status","cancellationReason","feedback","cvReceived"].includes(field))return true;
+    if(!r.assignments.some(a=>a.userId===profile.id&&a.department===profile.department))return false;
+    if(field==="status")return profile.department==="HR"||profile.department==="Backend";
+    if(field==="cancellationReason")return /^cancelled$|^canceled$/i.test(status)?profile.department==="Backend":/^pending$/i.test(status)&&profile.department==="HR";
+    return profile.department==="HR";
+  }
   const [editing,setEditing]=useState<{record:StoredRecord;field:MockField;value:string}|null>(null);
   const [rowEdit,setRowEdit]=useState<{record:StoredRecord;values:Partial<Record<MockField,string>>}|null>(null);
   const fields=[["name","Name"],["phone","Phone"],["email","Email"],["course","Course"],["month","Month"],["callingDate","Calling date"],["message","Message"],["callingStatus","Calling status"],["callingRemark","Calling remark"],["date","Booked date"],["timeSlot","Time slot"],["status","Interview status"],["cancellationReason","Cancellation reason"],["feedback","Feedback"],["cvReceived","CV received"]] as const;
@@ -61,14 +80,14 @@ export function AdminMockInterviews(){
   const save=useMutation({mutationFn:()=>{if(!editing) throw new Error("Select a field"); const {record,field,value}=editing; return updateMongoMockField({data:{recordId:record.recordId,version:record.version,field,value}});},onSuccess:async()=>{setEditing(null);await qc.invalidateQueries({queryKey:["admin-mock-interviews"]});}});
   function cell(r:StoredRecord,field:MockField){
     const selected=editing?.record.recordId===r.recordId&&editing.field===field;
-    const editable=canEdit&&r.editableFields.includes(field);
+    const editable=canEdit&&r.editableFields.includes(field)&&fieldAllowed(r,field);
     const label=fields.find(([key])=>key===field)?.[1]??field;
     if(selected&&editing&&canEdit){
       return <form className="w-full" onSubmit={e=>{e.preventDefault();if(!save.isPending)save.mutate();}}>
         <input autoFocus aria-label={"Edit "+label} className="h-9 w-full min-w-0 rounded-none border-2 border-blue-600 bg-background px-2 text-sm outline-none" maxLength={2000} value={editing.value} disabled={save.isPending} onChange={e=>setEditing(prev=>prev?{...prev,value:e.target.value}:null)} onKeyDown={e=>{if(e.key==="Escape"&&!save.isPending){e.preventDefault();setEditing(null);save.reset();}}}/>
       </form>;
     }
-    return <button type="button" className={"block min-h-9 w-full whitespace-pre-wrap break-words px-2 py-1.5 text-left text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 "+(!r[field]?"text-muted-foreground ":"")+(editable?"cursor-cell hover:bg-blue-50/60 dark:hover:bg-blue-950/30":"cursor-default")} disabled={!editable||Boolean(editing)||save.isPending||rowSave.isPending||Boolean(rowEdit)} title={editable?label+": "+displayMockValue(r[field])+" — click to edit":label+" — read only"} onClick={()=>{save.reset();rowSave.reset();setEditing({record:r,field,value:r[field]});}}>
+    return <button type="button" className={"block min-h-9 w-full whitespace-pre-wrap break-words px-2 py-1.5 text-left text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 "+(!r[field]?"text-muted-foreground ":"")+(editable?"cursor-cell hover:bg-blue-50/60 dark:hover:bg-blue-950/30":"cursor-default")} disabled={!editable||Boolean(editing)||save.isPending||rowSave.isPending||Boolean(rowEdit)} title={editable?label+": "+displayMockValue(r[field])+" — click to edit":label+" — read only"} onClick={()=>{save.reset();rowSave.reset();if(field==="status"||field==="cancellationReason"){openRecord(r);return;}setEditing({record:r,field,value:r[field]});}}>
       {r[field]&&["callingStatus","status","cvReceived"].includes(field)?pill(r[field]):displayMockValue(r[field])}
     </button>;
   }
@@ -89,13 +108,13 @@ export function AdminMockInterviews(){
   useEffect(()=>{if(!canEdit){setEditing(null);setRowEdit(null);}},[canEdit]);
   const records=q.error?[]:q.data?.records??[];
   const invalidDateRange=Boolean((dateRanges.callingFrom&&dateRanges.callingTo&&dateRanges.callingFrom>dateRanges.callingTo)||(dateRanges.interviewFrom&&dateRanges.interviewTo&&dateRanges.interviewFrom>dateRanges.interviewTo));
-  const filtered=records.filter(r=>!invalidDateRange&&withinDateRange(r.callingDate,dateRanges.callingFrom,dateRanges.callingTo)&&withinDateRange(r.date,dateRanges.interviewFrom,dateRanges.interviewTo)&&(!missingOnly||r.missingFields.length>0)&&Object.entries(filters).every(([key,value])=>!value||normalizeSheetText(displayMockValue(r[key as keyof typeof filters]))===value)&&(!search.trim()||Object.entries(r).some(([key,v])=>key!=="sourceVersion"&&normalizeSheetText(String(v)).includes(normalizeSheetText(search)))));
+  const filtered=records.filter(r=>(!assignedOnly||r.assignments.some(a=>a.userId===profile.id))&&!invalidDateRange&&withinDateRange(r.callingDate,dateRanges.callingFrom,dateRanges.callingTo)&&withinDateRange(r.date,dateRanges.interviewFrom,dateRanges.interviewTo)&&(!missingOnly||r.missingFields.length>0)&&Object.entries(filters).every(([key,value])=>!value||normalizeSheetText(displayMockValue(r[key as keyof typeof filters]))===value)&&(!search.trim()||Object.entries(r).some(([key,v])=>key!=="sourceVersion"&&normalizeSheetText(String(v)).includes(normalizeSheetText(search)))));
   const pages=Math.max(1,Math.ceil(filtered.length/pageSize));
   const current=Math.min(page,pages-1);
   const summary=q.data?.summary;
   const busy=save.isPending||rowSave.isPending;
-  const activeFilters=Object.values(filters).filter(Boolean).length+Number(missingOnly)+Number(Boolean(dateRanges.callingFrom||dateRanges.callingTo))+Number(Boolean(dateRanges.interviewFrom||dateRanges.interviewTo));
-  const resetFilters=()=>{setFilters({interviewState:"",callingStatus:"",whatsappStatus:"",course:"",month:"",interviewer:"",callingDate:"",date:"",attempt:""});setSearch("");setMissingOnly(false);setDateRanges(EMPTY_DATE_RANGES);setPage(0);};
+  const activeFilters=Object.values(filters).filter(Boolean).length+Number(missingOnly)+Number(assignedOnly)+Number(Boolean(dateRanges.callingFrom||dateRanges.callingTo))+Number(Boolean(dateRanges.interviewFrom||dateRanges.interviewTo));
+  const resetFilters=()=>{setFilters({interviewState:"",callingStatus:"",whatsappStatus:"",course:"",month:"",interviewer:"",callingDate:"",date:"",attempt:""});setSearch("");setMissingOnly(false);setAssignedOnly(false);setDateRanges(EMPTY_DATE_RANGES);setPage(0);};
   const openRecord=(r:StoredRecord)=>{if(!canEdit)return;setEditing(null);save.reset();rowSave.reset();setRowEdit({record:r,values:Object.fromEntries(fields.map(([field])=>[field,r[field]]))});};
   const filterLabels:Record<keyof typeof filters,string>={interviewState:"Interview state",callingStatus:"Calling status",whatsappStatus:"WhatsApp status",course:"Course",month:"Intake month",interviewer:"Interviewer",callingDate:"Calling date",date:"Booked interview date",attempt:"Mock attempt"};
   const availableFilters=(Object.keys(filters) as (keyof typeof filters)[]).filter(key=>key==="callingDate"||key==="date"||records.some(r=>Boolean(r[key]))||Boolean(filters[key]));
@@ -107,7 +126,7 @@ export function AdminMockInterviews(){
   // Match the stored Sheet9 schema exactly; widths keep frozen columns aligned.
   const sheetWidths=[64,240,154,220,190,112,128,128,154,260,128,120,160,260,280,120] as const;
   const sheetFields=[null,...fields.map(([field])=>field)];
-  const sheetWidth=sheetWidths.reduce((sum,width)=>sum+width,0)+96;
+  const sheetWidth=sheetWidths.reduce((sum,width)=>sum+width,0)+220;
   const letters="ABCDEFGHIJKLMNOP";
   const metrics=[
     {label:"Candidate records",value:summary?.records,icon:Users,tone:"bg-blue-50 text-blue-700"},
@@ -149,7 +168,7 @@ export function AdminMockInterviews(){
             <Button type="button" variant="outline" aria-expanded={showFilters} onClick={()=>setShowFilters(v=>!v)}><Filter/> Filters{activeFilters?" ("+activeFilters+")":""}</Button>
             {(activeFilters>0||search)&&<Button type="button" variant="ghost" onClick={resetFilters}>Clear all</Button>}
           </div>
-          <div className="flex flex-wrap gap-2">{[["","All call statuses"],["booked","Booked"],["pending","Pending"],["NA","No call status"]].map(([value,label])=><Button key={label} type="button" size="sm" variant={filters.callingStatus===normalizeSheetText(value)?"default":"outline"} onClick={()=>{setFilters(prev=>({...prev,callingStatus:normalizeSheetText(value)}));setPage(0);}}>{label}</Button>)}</div>
+          <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant={assignedOnly?"default":"outline"} onClick={()=>{setAssignedOnly(v=>!v);setPage(0);}}>Assigned to me</Button>{[["","All call statuses"],["booked","Booked"],["pending","Pending"],["NA","No call status"]].map(([value,label])=><Button key={label} type="button" size="sm" variant={filters.callingStatus===normalizeSheetText(value)?"default":"outline"} onClick={()=>{setFilters(prev=>({...prev,callingStatus:normalizeSheetText(value)}));setPage(0);}}>{label}</Button>)}</div>
           <div className="grid gap-3 lg:grid-cols-2">
             {([{title:"Calling activity",field:"callingDate",from:"callingFrom",to:"callingTo"},{title:"Interview schedule",field:"date",from:"interviewFrom",to:"interviewTo"}] as const).map(({title,field,from,to})=>{
               const datedCount=filtered.filter(r=>isCalendarDate(r[field])).length;
@@ -179,7 +198,7 @@ export function AdminMockInterviews(){
           {save.error&&editing&&<p role="alert" className="border-b bg-red-50 px-3 py-2 text-sm text-red-800">{save.error.message} Cancel and reopen the cell after refreshing if the record changed.</p>}
           <div className="max-h-[640px] overflow-auto overscroll-contain">
             <table aria-label="Sheet9 candidate spreadsheet" className="table-fixed border-separate border-spacing-0 text-left text-sm" style={{width:sheetWidth,minWidth:sheetWidth}}>
-              <colgroup>{sheetWidths.map((width,i)=><col key={i} style={{width}}/>)}<col style={{width:96}}/></colgroup>
+              <colgroup>{sheetWidths.map((width,i)=><col key={i} style={{width}}/>)}<col style={{width:220}}/></colgroup>
               <thead className="sticky top-0 z-30">
                 <tr>{SHEET9_HEADERS.map((header,i)=><th key={header} scope="col" className={"h-7 border-b border-r bg-muted text-center text-[11px] font-medium text-muted-foreground "+(i===0?"sticky left-0 z-40":i===1?"sticky left-[64px] z-40 border-r-2":"")}>{letters[i]}</th>)}<th className="border-b bg-muted text-center text-[11px] font-medium text-muted-foreground">—</th></tr>
                 <tr>{SHEET9_HEADERS.map((header,i)=><th key={header} scope="col" className={"border-b border-r bg-emerald-50 px-2 py-2.5 text-xs font-semibold text-emerald-950 dark:bg-emerald-950 dark:text-emerald-100 "+(i===0?"sticky left-0 z-40":i===1?"sticky left-[64px] z-40 border-r-2":"")}>{header}</th>)}<th scope="col" className="border-b bg-emerald-50 px-2 text-xs font-semibold text-emerald-950 dark:bg-emerald-950 dark:text-emerald-100">Actions</th></tr>
@@ -187,18 +206,26 @@ export function AdminMockInterviews(){
               <tbody>{filtered.slice(current*pageSize,current*pageSize+pageSize).map(r=><tr key={r.recordId} className="group align-top">
                 <td className="sticky left-0 z-20 border-b border-r bg-muted px-2 py-2 text-center text-xs tabular-nums text-muted-foreground">{r.rowNumber-1}</td>
                 {sheetFields.slice(1).map((field,i)=>field&&<td key={field} className={"border-b border-r bg-background p-0 group-hover:bg-muted/30 "+(i===0?"sticky left-[64px] z-20 border-r-2 font-medium":"")}>{cell(r,field)}</td>)}
-                <td className="border-b bg-background px-2 py-1"><Button type="button" size="sm" variant="ghost" disabled={!canEdit||busy||Boolean(editing)||Boolean(rowEdit)} onClick={()=>openRecord(r)} aria-label={"Edit full record "+(r.name||r.rowNumber-1)}><Pencil/> Edit</Button></td>
+                <td className="border-b bg-background px-2 py-1"><Button type="button" size="sm" variant="ghost" disabled={!canEdit||busy||Boolean(editing)||Boolean(rowEdit)} onClick={()=>openRecord(r)} aria-label={"Edit full record "+(r.name||r.rowNumber-1)}><Pencil/> Edit</Button>{isAdmin&&<Button type="button" size="sm" variant="outline" disabled={busy||Boolean(editing)||Boolean(rowEdit)||assign.isPending} onClick={()=>{assign.reset();setAssignment(r);setAssignmentDepartment("HR");setRecipient(r.assignments.find(a=>a.department==="HR")?.userId??"");}}>Assign</Button>}<div className="space-y-1 py-1 text-xs text-muted-foreground">{r.assignments.map(a=><div key={a.department}>{a.department}: {a.name}</div>)}</div></td>
               </tr>)}</tbody>
             </table>
           {!filtered.length&&<div className="space-y-2 p-12 text-center"><Search className="mx-auto size-7 text-muted-foreground"/><p className="font-medium">{records.length?"No matching candidates":"No imported candidates"}</p><p className="text-sm text-muted-foreground">{records.length?"Try a different search or clear your filters.":"Import Sheet9 to start managing records."}</p>{(records.length>0||isAdmin)&&<Button type="button" size="sm" variant="outline" onClick={()=>records.length?resetFilters():setShowImport(true)}>{records.length?"Clear filters":"Open import"}</Button>}</div>}</div>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-xs text-muted-foreground"><span>Showing {filtered.length?current*pageSize+1:0}–{Math.min((current+1)*pageSize,filtered.length)} of {filtered.length}</span><div className="flex items-center gap-2"><Button type="button" size="icon" variant="outline" className="size-8" aria-label="Previous page" disabled={!current} onClick={()=>setPage(current-1)}><ChevronLeft/></Button><span className="tabular-nums">Page {current+1} of {pages}</span><Button type="button" size="icon" variant="outline" className="size-8" aria-label="Next page" disabled={current+1>=pages} onClick={()=>setPage(current+1)}><ChevronRight/></Button></div></div>
         </div>
       </>}
+      <Dialog open={isAdmin&&Boolean(assignment)} onOpenChange={open=>{if(!open&&!assign.isPending)setAssignment(null);}}><DialogContent>
+        <DialogHeader><DialogTitle>Assign candidate</DialogTitle><DialogDescription>{assignment?.name||"Unnamed candidate"} · Assign an HR or Backend owner. The existing owner of the selected department will be replaced.</DialogDescription></DialogHeader>
+        <label className="space-y-1 text-sm">Department<select className="block w-full rounded border bg-background p-2" value={assignmentDepartment} disabled={assign.isPending} onChange={e=>{const department=e.target.value as "HR"|"Backend";setAssignmentDepartment(department);setRecipient(assignment?.assignments.find(a=>a.department===department)?.userId??"");}}><option>HR</option><option>Backend</option></select></label>
+        <label className="space-y-1 text-sm">Employee<select className="block w-full rounded border bg-background p-2" value={recipient} disabled={assign.isPending||recipients.isLoading} onChange={e=>setRecipient(e.target.value)}><option value="">Unassigned / remove owner</option>{recipients.data?.filter(u=>u.department===assignmentDepartment&&u.permission==="edit").map(u=><option key={u.id} value={u.id}>{u.name} · {u.email}</option>)}</select></label>
+        <p className="text-xs text-muted-foreground">Only employees with Editor access appear. Grant access using Share Sheet first.</p>
+        {recipients.error&&<p role="alert" className="text-sm text-red-700">{recipients.error.message}</p>}{assign.error&&<p role="alert" className="text-sm text-red-700">{assign.error.message}</p>}
+        <DialogFooter><Button type="button" variant="outline" disabled={assign.isPending} onClick={()=>setAssignment(null)}>Cancel</Button><Button type="button" disabled={assign.isPending||recipients.isLoading||Boolean(recipients.error)} onClick={()=>assign.mutate()}>{assign.isPending?"Saving…":"Save assignment"}</Button></DialogFooter>
+      </DialogContent></Dialog>
       <Dialog open={canEdit&&Boolean(rowEdit)} onOpenChange={open=>{if(!open&&!rowSave.isPending)setRowEdit(null);}}><DialogContent className="max-h-[90dvh] w-[95vw] max-w-3xl overflow-y-auto p-4 sm:p-6">
         <DialogHeader><DialogTitle>Edit candidate record</DialogTitle><DialogDescription>{rowEdit?.record.name||"Unnamed candidate"} · Record #{rowEdit?rowEdit.record.rowNumber-1:""} · Saved directly to MongoDB</DialogDescription></DialogHeader>
         {rowEdit&&<form className="space-y-5" onSubmit={e=>{e.preventDefault();rowSave.mutate();}}>
-          {[{title:"Candidate profile",keys:["name","phone","email","course","month"]},{title:"Outreach & booking",keys:["callingDate","message","callingStatus","callingRemark","date","timeSlot"]},{title:"Interview outcome",keys:["status","cancellationReason","feedback","cvReceived"]}].map(group=><section key={group.title} className="space-y-3 rounded-xl border p-3"><h3 className="text-sm font-semibold">{group.title}</h3><div className="grid gap-3 sm:grid-cols-2">{fields.filter(([field])=>group.keys.includes(field)).map(([field,label])=><label key={field} className={"space-y-1 text-xs font-medium "+(["feedback","callingRemark","cancellationReason"].includes(field)?"sm:col-span-2":"")}>{label}
-          {["feedback","callingRemark","cancellationReason"].includes(field)?<textarea rows={3} className="block w-full rounded-md border bg-background p-2 text-sm font-normal" maxLength={2000} value={rowEdit.values[field]??""} disabled={rowSave.isPending} onChange={e=>setRowEdit(prev=>prev?{...prev,values:{...prev.values,[field]:e.target.value}}:null)} placeholder="NA"/>:<Input maxLength={2000} value={rowEdit.values[field]??""} disabled={rowSave.isPending} onChange={e=>setRowEdit(prev=>prev?{...prev,values:{...prev.values,[field]:e.target.value}}:null)} placeholder="NA"/>}</label>)}</div></section>)}
+          {[{title:"Candidate profile",keys:["name","phone","email","course","month"]},{title:"Outreach & booking",keys:["callingDate","message","callingStatus","callingRemark","date","timeSlot"]},{title:"Interview outcome",keys:["status","cancellationReason","feedback","cvReceived"]}].map(group=><section key={group.title} className="space-y-3 rounded-xl border p-3"><h3 className="text-sm font-semibold">{group.title}</h3>{group.title==="Interview outcome"&&<p className="text-xs text-muted-foreground">Assigned HR records completion, pending reasons, feedback and CV status. Assigned Backend records cancellation and its reason. Set the status and reason together.</p>}<div className="grid gap-3 sm:grid-cols-2">{fields.filter(([field])=>group.keys.includes(field)).map(([field,label])=><label key={field} className={"space-y-1 text-xs font-medium "+(["feedback","callingRemark","cancellationReason"].includes(field)?"sm:col-span-2":"")}>{label}
+          {field==="status"?<select className="block w-full rounded-md border bg-background p-2 text-sm" value={rowEdit.values.status??""} disabled={rowSave.isPending||!fieldAllowed(rowEdit.record,field)} onChange={e=>setRowEdit(prev=>prev?{...prev,values:{...prev.values,status:e.target.value}}:null)}><option value="">NA</option>{rowEdit.record.status&&!MOCK_OUTCOMES.some(s=>s===rowEdit.record.status)&&<option value={rowEdit.record.status}>{rowEdit.record.status}</option>}{MOCK_OUTCOMES.filter(s=>isAdmin||(profile.department==="Backend"?s==="Cancelled":s!=="Cancelled")||s===rowEdit.record.status).map(s=><option key={s} value={s}>{s}</option>)}</select>:["feedback","callingRemark","cancellationReason"].includes(field)?<textarea rows={3} className="block w-full rounded-md border bg-background p-2 text-sm font-normal" maxLength={2000} value={rowEdit.values[field]??""} disabled={rowSave.isPending||!fieldAllowed(rowEdit.record,field,rowEdit.values.status??"")} onChange={e=>setRowEdit(prev=>prev?{...prev,values:{...prev.values,[field]:e.target.value}}:null)} placeholder="NA"/>:<Input maxLength={2000} value={rowEdit.values[field]??""} disabled={rowSave.isPending||!fieldAllowed(rowEdit.record,field,rowEdit.values.status??"")} onChange={e=>setRowEdit(prev=>prev?{...prev,values:{...prev.values,[field]:e.target.value}}:null)} placeholder="NA"/>}</label>)}</div></section>)}
           {rowSave.error&&<p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{rowSave.error.message}</p>}
           <DialogFooter><Button type="button" variant="outline" disabled={rowSave.isPending} onClick={()=>setRowEdit(null)}>Cancel</Button><Button type="submit" disabled={rowSave.isPending||!fields.some(([field])=>(rowEdit.values[field]??"")!==rowEdit.record[field])}>{rowSave.isPending?"Saving…":"Save all changes"}</Button></DialogFooter>
         </form>}
