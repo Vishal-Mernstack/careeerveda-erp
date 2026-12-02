@@ -41,21 +41,21 @@ const STATUS_BY_MESSAGE: Array<[RegExp, number]> = [
  * stack traces, SQL, and internal details never leak (OWASP A05).
  */
 export function toPublicError(error: unknown): AppError {
-  if (error instanceof AppError) return error;
+  if (error instanceof AppError) return new AppError(error.message,error.status);
   if (error instanceof Error) {
     for (const [pattern, status] of STATUS_BY_MESSAGE) {
       if (pattern.test(error.message)) {
-        return new AppError(error.message, status, { cause: error });
+        return new AppError(status===401?"Unauthorized":status===403?"Forbidden":status===404?"Resource not found":"Too many requests",status);
       }
     }
     if (error instanceof z.ZodError) {
       const first = error.issues[0];
-      return new AppError(first?.message || "Invalid request", 400, { cause: error });
+      return new AppError(first?.message || "Invalid request", 400);
     }
   }
   // Log full detail on the server for diagnosis; never forward it.
-  console.error("[server-fn]", error);
-  return new AppError("Request failed. Please try again.", 500, { cause: error });
+  console.error("[server-fn]",error instanceof Error?error.name:"UnknownError");
+  return new AppError("Request failed. Please try again.",500);
 }
 
 /**
@@ -92,7 +92,8 @@ export const requireSameOrigin = createMiddleware({ type: "function" }).server(
 
 export function assertSameOrigin(request: Request) {
   const origin = request.headers.get("origin");
-  if (!origin) return; // Non-browser clients (curl, server-to-server) have no Origin.
+  if (request.headers.get("sec-fetch-site")==="cross-site"&&MUTATING_METHODS.has(request.method.toUpperCase()))throw new AppError("Cross-origin request rejected",403);
+  if (!origin) return; // Framework CSRF still protects browser server-function calls.
   const expected = new URL(request.url).origin;
   const allowed = new Set([expected]);
   const base = process.env["APP_BASE_URL"];
@@ -125,7 +126,8 @@ export function applySecurityHeaders(response: Response): Response {
   const set = (name: string, value: string) => {
     if (!headers.has(name)) headers.set(name, value);
   };
-  set("Cache-Control", "private, no-store");
+  headers.set("Cache-Control", "private, no-store");
+  if(isProduction())set("Strict-Transport-Security","max-age=31536000");
   set("X-Content-Type-Options", "nosniff");
   set("Referrer-Policy", "strict-origin-when-cross-origin");
   set("X-Frame-Options", "DENY");
@@ -297,11 +299,26 @@ const MAX_BODY_BYTES = 256 * 1024;
 
 export function assertBodySize(request: Request) {
   const length = Number(request.headers.get("content-length") ?? "0");
-  if (Number.isFinite(length) && length > MAX_BODY_BYTES) {
+  if (!Number.isFinite(length)||length<0||!Number.isSafeInteger(length)||length>MAX_BODY_BYTES) {
     throw new AppError("Request body too large", 413);
   }
 }
 
+
+/** Enforce the actual byte count as well as Content-Length. Do not trust client headers. */
+export async function assertActualBodySize(request:Request){
+ assertBodySize(request);
+ if(!MUTATING_METHODS.has(request.method.toUpperCase())||!request.body)return;
+ const reader=request.clone().body?.getReader();
+ if(!reader)return;
+ let total=0;
+ try{
+  for(;;){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>MAX_BODY_BYTES)throw new AppError("Request body too large",413);}
+ }finally{
+  void reader.cancel().catch(()=>{});
+  reader.releaseLock();
+ }
+}
 
 /** Tabs that belong to the app and must never be renamed or edited by users. */
 export const PROTECTED_SHEET_TABS = ["Candidate Shares", "Company Shares"] as const;
