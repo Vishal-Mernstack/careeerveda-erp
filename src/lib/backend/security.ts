@@ -68,6 +68,7 @@ export function withSecurity<TArgs extends unknown[], TResult>(
 ): (...args: TArgs) => Promise<TResult> {
   return async (...args: TArgs) => {
     try {
+      assertProductionSafeConfig();
       return await fn(...args);
     } catch (error) {
       throw toPublicError(error);
@@ -201,4 +202,153 @@ export function assertMutatingRequest(request: Request) {
   if (MUTATING_METHODS.has(request.method.toUpperCase())) {
     assertSameOrigin(request);
   }
+}
+
+/** True when the deployment is running in production. */
+export function isProduction(): boolean {
+  if (process.env["VERCEL"] === "1") return true;
+  const env = process.env["NODE_ENV"]?.toLowerCase();
+  if (env === "production") return true;
+  if (env === "test" || env === "development") return false;
+  // Without NODE_ENV, treat an https base URL or a platform flag as production.
+  return (
+    (process.env["APP_BASE_URL"] ?? "").startsWith("https://") ||
+    process.env["VERCEL"] === "1" ||
+    process.env["RENDER"] === "true"
+  );
+}
+
+export function assertProductionSafeConfig() {
+  if (!isProduction()) return;
+  const demo = process.env["DEMO_MODE"];
+  if (demo === "1" || demo?.toLowerCase() === "true") {
+    throw new AppError("DEMO_MODE must be disabled in production", 500);
+  }
+  const secret = process.env["AUTH_SECRET"];
+  if (!secret || secret.length < 32) {
+    throw new AppError("AUTH_SECRET must be at least 32 characters in production", 500);
+  }
+}
+
+
+type RateEntry = { count: number; resetAt: number };
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __loginRateState: Map<string, RateEntry> | undefined;
+}
+
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_ATTEMPTS = 10;
+
+function loginRateState(): Map<string, RateEntry> {
+  globalThis.__loginRateState ??= new Map<string, RateEntry>();
+  const state = globalThis.__loginRateState;
+  // Opportunistic cleanup keeps the map bounded without a timer.
+  if (state.size > 5000) {
+    const now = Date.now();
+    for (const [key, entry] of state) {
+      if (entry.resetAt <= now) state.delete(key);
+    }
+  }
+  return state;
+}
+
+function clientIp(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  return forwarded || request.headers.get("x-real-ip")?.trim() || "unknown";
+}
+
+/**
+ * Throttle login attempts per client. Returns the number of seconds to wait,
+ * or 0 when the attempt is allowed. A successful login clears the counter.
+ */
+export function checkLoginRateLimit(request: Request): number {
+  const state = loginRateState();
+  const key = clientIp(request);
+  const now = Date.now();
+  const entry = state.get(key);
+  if (!entry || entry.resetAt <= now) {
+    state.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+    return 0;
+  }
+  entry.count += 1;
+  if (entry.count > LOGIN_MAX_ATTEMPTS) {
+    return Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+  }
+  return 0;
+}
+
+export function clearLoginRateLimit(request: Request) {
+  loginRateState().delete(clientIp(request));
+}
+
+/** Higher-level guard used by the login server function. */
+export function assertLoginRateLimit(request: Request) {
+  const retryAfter = checkLoginRateLimit(request);
+  if (retryAfter > 0) {
+    throw new AppError(`Too many login attempts. Try again in ${retryAfter}s`, 429);
+  }
+}
+
+
+/** Reject oversized request bodies before they are parsed (OWASP A04/A08). */
+const MAX_BODY_BYTES = 256 * 1024;
+
+export function assertBodySize(request: Request) {
+  const length = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(length) && length > MAX_BODY_BYTES) {
+    throw new AppError("Request body too large", 413);
+  }
+}
+
+
+/** Tabs that belong to the app and must never be renamed or edited by users. */
+export const PROTECTED_SHEET_TABS = ["Candidate Shares", "Company Shares"] as const;
+
+const UNSAFE_SHEET_NAME = /[\\/?*[\]:]/;
+
+export const sheetNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .refine((value) => !UNSAFE_SHEET_NAME.test(value), {
+    message: "Sheet name cannot contain \\ / ? * [ ] :",
+  });
+
+export const optionalSheetNameSchema = sheetNameSchema.optional();
+
+export function assertEditableSheetName(name: string) {
+  const value = name.trim();
+  if (!value) throw new AppError("A sheet tab is required");
+  if (PROTECTED_SHEET_TABS.some((tab) => tab.toLowerCase() === value.toLowerCase())) {
+    throw new AppError("That tab is managed by the portal and cannot be edited", 403);
+  }
+}
+
+export type SafeSheetReader = (name: string) => Promise<string[]>;
+
+/**
+ * Build a validator that only allows tabs that exist in the spreadsheet. Any
+ * other name is rejected before a Google API call is made.
+ */
+export function sheetNameGuard(readTabs: () => Promise<string[]>) {
+  let cache: { tabs: string[]; expiresAt: number } | null = null;
+  return async (name?: string | null) => {
+    const value = name?.trim();
+    if (!value) return;
+    const now = Date.now();
+    if (!cache || cache.expiresAt <= now) {
+      cache = { tabs: await readTabs(), expiresAt: now + 5_000 };
+    }
+    const match = cache.tabs.find((tab) => tab.toLowerCase() === value.toLowerCase());
+    if (!match) throw new AppError("That sheet tab was not found", 404);
+    return match;
+  };
+}
+
+export function toSafeErrorResponse(error:unknown):Response {
+  const safe=toPublicError(error);
+  return Response.json({error:safe.message},{status:safe.status});
 }
