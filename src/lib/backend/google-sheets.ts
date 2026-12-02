@@ -1,5 +1,6 @@
 import { parseMockSheet, resolveMockColumn, mockRowSnapshot, isMissingMockValue, type MockField } from "@/lib/mock-sheet";
-import { distinctExactRows, isStudentHeader, matchSheetHeader, normalizePhone, normalizeSheetText } from "@/lib/sheet-quality";
+import { parseStudentSource, selectStudentSource } from "@/lib/student-source";
+import { distinctExactRows, matchSheetHeader, normalizeSheetText } from "@/lib/sheet-quality";
 import type { SessionUser } from "./auth";
 
 const SHEETS_SCOPES = ["https://www.googleapis.com/auth/spreadsheets"];
@@ -1193,77 +1194,25 @@ export function customerRecordsFromTable(
   sheetName: string,
   table: { headers: string[]; rows: SheetRow[] },
 ): CustomerRecord[] {
-  const source = [{ rowNumber: 1, values: table.headers }, ...table.rows];
-  const header = source.find(row => isStudentHeader(row.values));
-  if (header) table = { headers: header.values, rows: source.filter(row => row.rowNumber > header.rowNumber && !isStudentHeader(row.values)) };
-  const firstHeader = (labels: string[]): number => {
-    for (const label of labels) {
-      const index = findHeaderIndex(table.headers, label);
-      if (index >= 0) return index;
-    }
-    return -1;
-  };
-
-  const found = {
-    name: firstHeader(["Customer Name", "Student Name", "Full Name", "Name"]),
-    email: firstHeader(["Customer Email", "Student Email", "Email Address", "Email"]),
-    phone: firstHeader([
-      "Customer Phone",
-      "Student Phone",
-      "Phone Number",
-      "Mobile Number",
-      "Phone",
-      "Mobile",
-    ]),
-    course: firstHeader(["Course", "Course Name", "Program", "Program Name"]),
-    month: firstHeader(["Month", "Batch Month", "Intake Month", "Joining Month"]),
-  };
-  // Intake tabs without labels use their first row as data in this fixed order.
-  const hasHeader = Boolean(header) || Object.values(found).filter((index) => index >= 0).length >= 2;
-  const idx = hasHeader ? found : { name: 0, email: 1, phone: 2, course: 3, month: 4 };
-  const rows = hasHeader
-    ? table.rows
-    : [{ rowNumber: 1, values: table.headers }, ...table.rows];
-
-  return rows
-    .map((row) => ({
-      sheetName,
-      rowNumber: row.rowNumber,
-      name: cell(row, idx.name),
-      email: cell(row, idx.email),
-      phone: cell(row, idx.phone),
-      course: cell(row, idx.course),
-      month: cell(row, idx.month),
-    }))
-    .filter((customer) => Boolean(customer.name || customer.email || customer.phone));
+  return parseStudentSource(sheetName,table);
 }
 
 export async function getCustomerRecords(): Promise<CustomerOverview> {
   return withFriendlyError(async () => {
-    const discovery = await discoverPipelineSheets();
-    const available = new Set(discovery.tabs.map((tab) => tab.name));
-    const sheetNames = [...new Set([...CUSTOMER_TABS, discovery.names.students])].filter((name) =>
-      available.has(name),
-    );
-    const tables = await readSheetTables(sheetNames, null);
-
-    const rawStudents = sheetNames.flatMap((sheetName, tabIndex) =>
-      customerRecordsFromTable(
-        sheetName,
-        tables[tabIndex] ?? { headers: [] as string[], rows: [] as SheetRow[] },
-      ),
-    );
-
-    const students = distinctExactRows(rawStudents, student => [
-      student.name, student.email, normalizePhone(student.phone) || student.phone, student.course, student.month,
-    ]);
+    // Resolve the real tab against fresh workbook metadata on every request.
+    // Do not use pipeline discovery's unrelated matching/fallback tabs.
+    const metadata=await listSheetTabs();
+    const sheetName=selectStudentSource(metadata.tabs);
+    const [table]=await readSheetTables([sheetName],null);
+    if(!table)throw new Error("Sheet7 could not be read. Refresh after checking the connection.");
+    const students=customerRecordsFromTable(sheetName,table);
     return {
-      spreadsheetId: discovery.spreadsheetId,
-      spreadsheetTitle: discovery.spreadsheetTitle,
-      sheetNames,
-      headers: tables.find((table) => table.headers.length)?.headers ?? [],
+      spreadsheetId:metadata.spreadsheetId,
+      spreadsheetTitle:metadata.spreadsheetTitle,
+      sheetNames:[sheetName],
+      headers:table.headers,
       students,
-      generatedAt: new Date().toISOString(),
+      generatedAt:new Date().toISOString(),
     };
   });
 }
