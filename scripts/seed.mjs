@@ -30,6 +30,7 @@ const env = Object.fromEntries(
 if (!env.MONGODB_URI) throw new Error("Missing MONGODB_URI in .env");
 
 const dbName = env.MONGODB_DB || "simple_system";
+if(process.env.ALLOW_TEST_SEED!=="true"||!dbName.endsWith("_test"))throw new Error("Demo seed disabled for real databases. Use an isolated _test database and explicit ALLOW_TEST_SEED=true.");
 const client = new MongoClient(env.MONGODB_URI);
 await client.connect();
 const db = client.db(dbName);
