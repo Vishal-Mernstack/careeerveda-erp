@@ -104,7 +104,11 @@ export function assertSameOrigin(request: Request) {
   if (request.headers.get("sec-fetch-site")==="cross-site"&&MUTATING_METHODS.has(request.method.toUpperCase()))throw new AppError("Cross-origin request rejected",403);
   if (!origin) return; // Framework CSRF still protects browser server-function calls.
   const expected = new URL(request.url).origin;
-  const allowed = new Set([expected]);
+  const allowed = new Set<string>(isProduction()?[]:[expected]);
+  if(isProduction()&&process.env["VERCEL"]==="1"){
+    const host=process.env["VERCEL_URL"];
+    if(host&&/^[a-z0-9.-]+\.vercel\.app$/i.test(host))allowed.add("https://"+host);
+  }
   const base = process.env["APP_BASE_URL"];
   if (base) {
     try {
@@ -136,6 +140,7 @@ export function applySecurityHeaders(response: Response): Response {
     if (!headers.has(name)) headers.set(name, value);
   };
   headers.set("Cache-Control", "private, no-store");
+  headers.set("X-Robots-Tag","noindex, nofollow");
   if(isProduction())set("Strict-Transport-Security","max-age=31536000");
   set("X-Content-Type-Options", "nosniff");
   set("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -236,9 +241,17 @@ export function assertProductionSafeConfig() {
     throw new AppError("DEMO_MODE must be disabled in production", 500);
   }
   const secret = process.env["AUTH_SECRET"];
-  if (!secret || secret.length < 32) {
-    throw new AppError("AUTH_SECRET must be at least 32 characters in production", 500);
+  if (!secret || secret.length < 32 || new Set(secret).size<10) {
+    throw new AppError("Production authentication configuration is invalid", 500);
   }
+  const mfaKey=process.env["MFA_ENCRYPTION_KEY"]??"";
+  if(!/^[a-f0-9]{64}$/i.test(mfaKey)||new Set(mfaKey.toLowerCase()).size<10||mfaKey===secret)throw new AppError("Production MFA encryption configuration is invalid",500);
+  try{
+    const url=new URL(process.env["APP_BASE_URL"]??"");
+    if(url.protocol!=="https:"||url.username||url.password||url.pathname!=="/"||url.search||url.hash||["localhost","127.0.0.1","[::1]"].includes(url.hostname))throw new Error();
+  }catch{throw new AppError("APP_BASE_URL must be a valid HTTPS origin in production",500);}
+  const uri=process.env["MONGODB_URI"]??"";
+  if(!/^mongodb(?:\+srv)?:\/\//i.test(uri)||/(?:[?&])(?:tlsInsecure|tlsAllowInvalidCertificates|tlsAllowInvalidHostnames)=true|[?&](?:tls|ssl)=false/i.test(uri))throw new AppError("Production MongoDB connection configuration is invalid",500);
 }
 
 
