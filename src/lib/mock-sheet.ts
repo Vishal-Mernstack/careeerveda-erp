@@ -74,7 +74,7 @@ export function detectMockColumns(row:string[]): Partial<Record<Field,number>> {
   const result:Partial<Record<Field,number>>={};
   for(const field of fieldNames){
     const matches=keys.map((key,i)=>fields[field].some(alias=>headerKey(alias)===key)?i:-1).filter(i=>i>=0);
-    if(matches.length===1) result[field]=matches[0];
+    if(matches.length===1) result[field]=matches[0]!;
   }
   return result;
 }
