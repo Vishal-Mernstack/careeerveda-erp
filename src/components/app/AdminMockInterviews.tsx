@@ -86,7 +86,7 @@ export function AdminMockInterviews(){
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2"><CardTitle className="text-xl tracking-tight">Mock interview operations</CardTitle><span className="inline-flex items-center gap-1.5 rounded-full border bg-muted/50 px-2.5 py-1 text-xs text-muted-foreground"><Database className="size-3"/> MongoDB</span></div>
           <p className="text-sm text-muted-foreground">Manage candidate outreach, interview bookings and feedback in one place.</p>
-          <p className="text-xs text-muted-foreground">{q.data?"Last synced: "+new Date(q.data.generatedAt).toLocaleString():"Sheet9 · Imported records"}{q.isFetching?" · Refreshing…":""}</p>
+          <p className="text-xs text-muted-foreground">{q.data?"Last database read: "+new Date(q.data.generatedAt).toLocaleString():"Sheet9 · Imported records"}{q.isFetching?" · Refreshing…":""}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" onClick={()=>void q.refetch()} disabled={q.isFetching}><RefreshCw className={q.isFetching?"animate-spin":""}/> Refresh</Button>
@@ -114,7 +114,7 @@ export function AdminMockInterviews(){
             <Button type="button" variant="outline" aria-expanded={showFilters} onClick={()=>setShowFilters(v=>!v)}><Filter/> Filters{activeFilters?" ("+activeFilters+")":""}</Button>
             {(activeFilters>0||search)&&<Button type="button" variant="ghost" onClick={resetFilters}>Clear all</Button>}
           </div>
-          <div className="flex flex-wrap gap-2">{[["","All candidates"],["booked","Booked"],["pending","Pending"],["NA","Not contacted"]].map(([value,label])=><Button key={label} type="button" size="sm" variant={filters.callingStatus===normalizeSheetText(value)?"default":"outline"} onClick={()=>{setFilters(prev=>({...prev,callingStatus:normalizeSheetText(value)}));setPage(0);}}>{label}</Button>)}</div>
+          <div className="flex flex-wrap gap-2">{[["","All call statuses"],["booked","Booked"],["pending","Pending"],["NA","No call status"]].map(([value,label])=><Button key={label} type="button" size="sm" variant={filters.callingStatus===normalizeSheetText(value)?"default":"outline"} onClick={()=>{setFilters(prev=>({...prev,callingStatus:normalizeSheetText(value)}));setPage(0);}}>{label}</Button>)}</div>
           {showFilters&&<div className="space-y-3 rounded-xl border bg-muted/20 p-3"><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{availableFilters.map(key=><label key={key} className="space-y-1 text-xs font-medium">{filterLabels[key]}<select className="block h-9 w-full rounded-md border bg-background px-2 text-sm font-normal" value={filters[key]} onChange={e=>{setFilters(prev=>({...prev,[key]:e.target.value}));setPage(0);}}><option value="">All</option>{[...new Map(records.map(r=>[normalizeSheetText(displayMockValue(r[key])),displayMockValue(r[key])])).entries()].sort((a,b)=>a[1].localeCompare(b[1])).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>)}</div><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={missingOnly} onChange={e=>{setMissingOnly(e.target.checked);setPage(0);}}/> Show only records with missing fields</label></div>}
         </div>
         {(save.isSuccess||rowSave.isSuccess)&&<p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Candidate changes saved to MongoDB.</p>}
@@ -126,7 +126,7 @@ export function AdminMockInterviews(){
             <td className="max-w-44 px-3 py-3"><div className="font-medium">{cell(r,"course")}</div><div className="mt-1 text-xs text-muted-foreground">{cell(r,"month")}</div></td>
             <td className="px-3 py-3"><button type="button" disabled={busy} onClick={()=>{setRowEdit(null);save.reset();setEditing({record:r,field:"callingStatus",value:r.callingStatus});}} className="rounded-md focus-visible:outline focus-visible:outline-2">{pill(r.callingStatus)}</button></td>
             <td className="max-w-40 px-3 py-3">{pill(r.interviewState)}{r.status&&<div className="mt-1 text-xs">{cell(r,"status")}</div>}</td>
-            <td className="whitespace-nowrap px-3 py-3">{r.date?<><div>{cell(r,"date")}</div><div className="text-xs text-muted-foreground">{cell(r,"timeSlot")}</div></>:<span className="text-xs text-muted-foreground">Not booked</span>}</td>
+            <td className="whitespace-nowrap px-3 py-3">{r.date?<><div>{cell(r,"date")}</div><div className="text-xs text-muted-foreground">{cell(r,"timeSlot")}</div></>:<span className="text-xs text-muted-foreground">Date not recorded</span>}</td>
             <td className="px-3 py-3"><span className="text-xs font-medium text-muted-foreground">{r.missingFields.length} missing</span>{r.issues.length>0&&<p className="mt-1 max-w-32 text-xs text-amber-700" title={r.issues.join(", ")}>{r.issues[0]}{r.issues.length>1?" +"+(r.issues.length-1):""}</p>}</td>
             <td className="px-3 py-3"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>openRecord(r)} aria-label={"Edit "+(r.name||"candidate "+(r.rowNumber-1))}><Pencil/> Edit</Button></td>
           </tr>)}</tbody></table>
