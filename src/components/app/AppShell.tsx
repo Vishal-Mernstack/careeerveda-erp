@@ -1,4 +1,4 @@
-import { Link, Outlet, useRouter, useRouterState } from "@tanstack/react-router";
+import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import {
   LayoutDashboard,
   CheckSquare,
@@ -66,7 +66,6 @@ const memberNav: NavItem[] = [
 
 export function AppShell() {
   const profile = useSessionProfile();
-  const router = useRouter();
   const qc=useQueryClient();
   const mockAccess=useQuery({queryKey:["mock-sheet-access",profile.id],queryFn:()=>getMyMockSheetAccess(),enabled:profile.role!=="admin",refetchInterval:15000,staleTime:0});
   const sheetShared=!mockAccess.error&&!!mockAccess.data&&mockAccess.data.access!=="none";
