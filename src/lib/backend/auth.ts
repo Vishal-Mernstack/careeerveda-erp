@@ -1,5 +1,5 @@
 import { createMiddleware, createServerFn } from "@tanstack/react-start";
-import { getCookie, setCookie } from "@tanstack/react-start/server";
+import { getCookie, setCookie, getRequest } from "@tanstack/react-start/server";
 import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
 import type { ObjectId } from "mongodb";
@@ -10,11 +10,14 @@ import {
   type Department,
   type NavPermissions,
 } from "@/lib/domain";
-import { getCollection, newObjectId, parseObjectId } from "./mongo";
+import { getCollection, parseObjectId } from "./mongo";
+import { logActivity } from "./activity";
+import { assertUserRateLimit } from "./api-rate-limit";
 import {
   AppError,
   assertProductionSafeConfig,
   isProduction,
+  requireSameOrigin,
   withSecurity,
 } from "./security";
 
@@ -36,6 +39,8 @@ export type UserDoc = {
   _id: ObjectId;
   email: string;
   passwordHash: string;
+  authVersion?: string;
+  __seedTag?: string;
   fullName: string;
   department: Department | null;
   role: AppRole;
@@ -51,15 +56,8 @@ function secret() {
   return new TextEncoder().encode(v);
 }
 
-// Demo mode is only for local previews: every request is treated as the first
-// active admin, so the whole app (including server functions) works without a
-// password. Never enable it on a deployed/public instance.
-function demoModeEnabled() {
-  if (isProduction()) return false;
-  const value = process.env["DEMO_MODE"];
-  return value === "1" || value?.toLowerCase() === "true";
-}
-
+function demoModeEnabled(){return false;}
+function needsCredentialRotation(doc:UserDoc){return !doc.authVersion&&(Boolean(doc.__seedTag)||/@simplesystem\.local$/i.test(doc.email));}
 function toSessionUser(doc: UserDoc): SessionUser {
   return {
     id: String(doc._id),
@@ -73,12 +71,15 @@ function toSessionUser(doc: UserDoc): SessionUser {
   };
 }
 
-async function sign(userId: string) {
+type AuthSession={sid:string;userId:string;expiresAt:Date;authVersion:string};
+async function sign(user:UserDoc){
+  const userId=String(user._id),authVersion=user.authVersion??"initial-v2";
   const sid = crypto.randomUUID();
-  const sessions = await getCollection<{sid:string;userId:string;expiresAt:Date}>("auth_sessions");
+  const sessions = await getCollection<AuthSession>("auth_sessions");
   await sessions.createIndex({expiresAt:1},{expireAfterSeconds:0});
   await sessions.createIndex({sid:1},{unique:true});
-  await sessions.insertOne({sid,userId,expiresAt:new Date(Date.now()+SESSION_MAX_AGE_SECONDS*1000)});
+  await sessions.createIndex({userId:1});
+  await sessions.insertOne({sid,userId,authVersion,expiresAt:new Date(Date.now()+SESSION_MAX_AGE_SECONDS*1000)});
   return new SignJWT({ sub: userId }).setJti(sid)
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
@@ -98,10 +99,11 @@ async function userIdFromCookie(revoke = false) {
       algorithms: ["HS256"],
     });
     if(typeof payload.sub !== "string" || typeof payload.jti !== "string") return null;
-    const sessions = await getCollection<{sid:string;userId:string;expiresAt:Date}>("auth_sessions");
+    const sessions = await getCollection<AuthSession>("auth_sessions");
     const filter={sid:payload.jti,userId:payload.sub,expiresAt:{$gt:new Date()}};
     if(revoke){await sessions.deleteOne(filter);return null;}
-    return (await sessions.findOne(filter)) ? payload.sub : null;
+    const session=await sessions.findOne(filter);
+    return session&&typeof session.authVersion==="string"?{id:payload.sub,authVersion:session.authVersion}:null;
   } catch {
     return null;
   }
@@ -129,43 +131,6 @@ export async function grantSharedPageAccess(
   if (oid) await users.updateOne({ _id: oid, active: { $ne: false } }, update);
 }
 
-async function restoreSharedPageAccess(user: UserDoc) {
-  if (user.navPermissions?.shared === true) return user;
-  const recipientMatch = [
-    { recipientType: "user", recipientValue: String(user._id) },
-    ...(user.department
-      ? [{ recipientType: "department", recipientValue: user.department }]
-      : []),
-  ];
-  const [candidateShares, companyShares] = await Promise.all([
-    getCollection<{ active?: boolean; recipientType?: string; recipientValue?: string }>(
-      "candidate_shares",
-    ),
-    getCollection<{ active?: boolean; recipientType?: string; recipientValue?: string }>(
-      "company_shares",
-    ),
-  ]);
-  const [candidateShare, companyShare] = await Promise.all([
-    candidateShares.findOne({ active: true, $or: recipientMatch }),
-    companyShares.findOne({ active: true, $or: recipientMatch }),
-  ]);
-  if (!candidateShare && !companyShare) return user;
-
-  await grantSharedPageAccess("user", String(user._id));
-  return { ...user, navPermissions: { ...user.navPermissions, shared: true } };
-}
-
-async function getDemoUser() {
-  const users = await getCollection<UserDoc>("users");
-  let user = await users.findOne({ role: "admin", active: { $ne: false } });
-  if (!user) {
-    await seedDefaultUsers();
-    user = await users.findOne({ role: "admin", active: { $ne: false } });
-  }
-  if (!user) throw new Error("No active admin user available for demo mode");
-  return user;
-}
-
 let legacyDepartmentMigration: Promise<void> | null = null;
 
 function migrateLegacyDepartments() {
@@ -185,16 +150,17 @@ function migrateLegacyDepartments() {
 async function currentUser() {
   assertProductionSafeConfig();
   await migrateLegacyDepartments();
-  if (demoModeEnabled()) return getDemoUser();
-  const userId = await userIdFromCookie();
-  if (!userId) return null;
-  const user = await getUserById(userId);
-  return user ? restoreSharedPageAccess(user) : null;
+  const session=await userIdFromCookie();
+  if(!session)return null;
+  const user=await getUserById(session.id);
+  if(!user||user.active===false||needsCredentialRotation(user)||(user.authVersion??"initial-v2")!==session.authVersion)return null;
+  return user;
 }
 
 export const requireAuth = createMiddleware({ type: "function" }).server(async ({ next }) => {
   const user = await currentUser();
   if (!user || user.active === false) throw new AppError("Unauthorized", 401);
+  await assertUserRateLimit(String(user._id),getRequest().method);
   return next({ context: { userId: String(user._id), user: toSessionUser(user) } });
 });
 
@@ -221,24 +187,27 @@ function cookieOptions() {
 }
 
 export const loginFn = createServerFn({ method: "POST" })
+  .middleware([requireSameOrigin])
   .validator(loginSchema)
   .handler(
     withSecurity(
-      async ({ data, request }: { data: z.infer<typeof loginSchema>; request: Request }) => {
+      async ({ data }: { data: z.infer<typeof loginSchema> }) => {
+        const request=getRequest();
         await distributedLoginLimit(request,data.email);
-        if (!isProduction()) await seedDefaultUsers();
         const users = await getCollection<UserDoc>("users");
         const email = data.email.trim().toLowerCase();
         const user = await users.findOne({ email });
         // Always run a hash comparison so response time does not reveal whether
         // the account exists (OWASP A07 user enumeration).
         const hash = user?.passwordHash ?? DUMMY_PASSWORD_HASH;
-        const ok = await bcrypt.compare(data.password, hash);
-        if (!user || user.active === false || !ok) {
+        const ok = new TextEncoder().encode(data.password).length<=72 && await bcrypt.compare(data.password, hash);
+        if (!user || user.active === false || !ok || needsCredentialRotation(user)) {
+          await logActivity({actorId:user?String(user._id):"anonymous",action:"security_login_failed",entityType:"authentication"});
           throw new AppError("Invalid login credentials", 401);
         }
 
-        const token = await sign(String(user._id));
+        const token = await sign(user);
+        await logActivity({actorId:String(user._id),action:"security_login_success",entityType:"authentication"});
         setCookie(COOKIE_NAME, token, { ...cookieOptions(), maxAge: SESSION_MAX_AGE_SECONDS });
         return { ok: true, user: toSessionUser(user) };
       },
@@ -252,7 +221,7 @@ const DUMMY_PASSWORD_HASH = bcrypt.hashSync(
   10,
 );
 
-export const logoutFn = createServerFn({ method: "POST" }).handler(
+export const logoutFn = createServerFn({ method: "POST" }).middleware([requireSameOrigin]).handler(
   withSecurity(async () => {
     await userIdFromCookie(true);
     setCookie(COOKIE_NAME, "", { ...cookieOptions(), maxAge: 0 });
@@ -269,35 +238,8 @@ export async function requireSessionProfile(context: { user?: SessionUser | { id
   return toSessionUser(user);
 }
 
-export async function seedDefaultUsers() {
-  await migrateLegacyDepartments();
-  const users = await getCollection<UserDoc>("users");
-  const count = await users.countDocuments();
-  if (count > 0) return;
-  const now = new Date();
-  const mk = async (
-    email: string,
-    password: string,
-    role: AppRole,
-    fullName: string,
-    department: Department | null,
-  ) => ({
-    _id: await newObjectId(),
-    email,
-    passwordHash: await bcrypt.hash(password, 10),
-    fullName,
-    department,
-    role,
-    active: true,
-    createdAt: now,
-    updatedAt: now,
-  });
-  await users.insertMany([
-    await mk("admin@simplesystem.local", "Admin@12345", "admin", "Super Admin", null),
-    await mk("member@simplesystem.local", "Member@12345", "member", "Team Member", "Developer"),
-  ]);
-}
-
+/** No automatic default users, even in development. */
+export async function seedDefaultUsers(){throw new AppError("Default accounts disabled. Use the local administrator provisioning script.",403);}
 async function distributedLoginLimit(request:Request,email:string) {
  const now=Date.now(), windowMs=15*60*1000, bucket=Math.floor(now/windowMs);
  const ip=(request.headers.get("x-vercel-forwarded-for")??request.headers.get("x-real-ip")??"unknown").slice(0,128);
