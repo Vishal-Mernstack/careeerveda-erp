@@ -40,6 +40,7 @@ export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"can
   const qc=useQueryClient();
   const profile=useSessionProfile();
   const isAdmin=profile.role==="admin"&&mode!=="shared";
+  const [detailId,setDetailId]=useState<string|null>(null);
   const [assignment,setAssignment]=useState<StoredRecord|null>(null);
   const [selectedRecipients,setSelectedRecipients]=useState<string[]>([]);
   const [recipientPermissions,setRecipientPermissions]=useState<Record<string,"view"|"edit">>({});
@@ -118,6 +119,7 @@ export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"can
   const [dateRanges,setDateRanges]=useState(EMPTY_DATE_RANGES);
   const [page,setPage]=useState(0);
   const records=q.error?[]:q.data?.records??[];
+  const detail=records.find(r=>r.recordId===detailId);
   const canEditRecord=(r:StoredRecord)=>!q.error&&(r.recordAccess==="admin"||r.recordAccess==="edit");
   const canEdit=records.some(canEditRecord);
   useEffect(()=>{if(editing&&!records.some(r=>r.recordId===editing.record.recordId&&canEditRecord(r)))setEditing(null);if(rowEdit&&!records.some(r=>r.recordId===rowEdit.record.recordId&&canEditRecord(r)))setRowEdit(null);},[q.data,q.error,editing,rowEdit]);
@@ -137,6 +139,7 @@ export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"can
     assign.reset();setAssignment(r);setSelectedRecipients(r.assignments.map(a=>a.userId));setRecipientPermissions(Object.fromEntries(r.assignments.map(a=>[a.userId,a.permission??"view"])));setAssignmentMessage("");setRecipientSearch("");
   };
   const actions=(r:StoredRecord)=><div className="flex flex-wrap items-center gap-1.5">
+    <Button type="button" size="sm" variant="outline" onClick={()=>setDetailId(r.recordId)}>View details</Button>
     {canEditRecord(r)&&<Button type="button" size="sm" variant="outline" disabled={busy||Boolean(editing)||Boolean(rowEdit)||Boolean(assignment)} onClick={()=>openRecord(r)} aria-label={"Edit full record "+(r.name||r.rowNumber-1)}><Pencil/> Edit</Button>}
     {isAdmin&&<Button type="button" size="sm" variant="outline" disabled={busy||Boolean(editing)||Boolean(rowEdit)||Boolean(assignment)||assign.isPending} onClick={()=>startAssignment(r)}>Share candidate</Button>}
     {!canEditRecord(r)&&<span className="text-xs text-muted-foreground">Viewer · Read only</span>}
@@ -155,10 +158,10 @@ export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"can
   const sheetWidth=sheetWidths.reduce((sum,width)=>sum+width,0)+220;
   const letters="ABCDEFGHIJKLMNOP";
   const metrics=[
-    {label:"Candidate records",value:summary?.records,icon:Users,tone:"bg-blue-50 text-blue-700"},
+    {label:mode==="shared"?"Shared candidates":"Candidate records",value:summary?.records,icon:Users,tone:"bg-blue-50 text-blue-700"},
     {label:"Booked calls",value:summary?.booked,icon:CalendarDays,tone:"bg-indigo-50 text-indigo-700"},
     {label:"Completed",value:summary?.completed,icon:CheckCircle2,tone:"bg-emerald-50 text-emerald-700"},
-    {label:"Needs review",value:summary?.needsReview,icon:AlertCircle,tone:"bg-amber-50 text-amber-700"},
+    {label:mode==="shared"?"Editable candidates":"Needs review",value:mode==="shared"?records.filter(canEditRecord).length:summary?.needsReview,icon:AlertCircle,tone:"bg-amber-50 text-amber-700"},
   ];
   return <Card className="min-w-0 overflow-hidden border-border shadow-none">
     <CardHeader className="gap-4 border-b p-4 sm:p-6">
@@ -249,13 +252,22 @@ export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"can
               <div className="min-w-0 space-y-1"><div className="flex items-center gap-2"><span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold">{r.name?r.name.slice(0,2).toUpperCase():"NA"}</span><div className="min-w-0"><p className="break-words text-sm font-semibold">{r.name||"Unnamed candidate"}</p><p className="text-xs text-muted-foreground">#{r.rowNumber-1} · {r.phone||"Phone NA"}</p></div></div><p className="break-all text-xs text-muted-foreground">{r.email||"Email not recorded"}</p><p className="text-xs">{r.course||"Course NA"} · {r.month||"Month NA"}</p></div>
               <div className="min-w-0 space-y-1.5"><p className="text-xs font-medium text-muted-foreground">Calling activity</p>{pill(r.callingStatus)}<p className="text-xs">{r.callingDate||"Date not recorded"}</p>{r.callingRemark&&<p className="line-clamp-2 break-words text-xs text-muted-foreground" title={r.callingRemark}>{r.callingRemark}</p>}</div>
               <div className="min-w-0 space-y-1.5"><p className="text-xs font-medium text-muted-foreground">Interview</p>{pill(r.status||r.interviewState)}<p className="text-xs">{r.date||"Date not recorded"}{r.timeSlot?" · "+r.timeSlot:""}</p>{r.cancellationReason&&<p className="line-clamp-2 break-words text-xs text-muted-foreground" title={r.cancellationReason}>{r.cancellationReason}</p>}</div>
-              <div className="min-w-0 space-y-2"><p className="text-xs font-medium text-muted-foreground">Assigned owners</p>{ownerLabels(r)}{actions(r)}</div>
+              <div className="min-w-0 space-y-2"><p className="text-xs font-medium text-muted-foreground">{mode==="shared"?"Your access & instructions":"Assigned owners"}</p>{ownerLabels(r)}{actions(r)}</div>
+              {mode==="shared"&&<div className="grid gap-2 rounded-md bg-muted/30 p-3 text-xs sm:col-span-2 sm:grid-cols-2 xl:col-span-4"><div><span className="font-medium">Feedback: </span><span className="whitespace-pre-wrap break-words">{r.feedback||"Not recorded"}</span></div><div><span className="font-medium">CV received: </span>{r.cvReceived||"Not recorded"}</div></div>}
             </article>)}
           </div>}
           {!filtered.length&&<div className="space-y-2 p-12 text-center"><Search className="mx-auto size-7 text-muted-foreground"/><p className="font-medium">{records.length?"No matching candidates":mode==="shared"?"No candidates shared with you":"No imported candidates"}</p><p className="text-sm text-muted-foreground">{records.length?"Try a different search or clear your filters.":mode==="shared"?"Candidates shared by your admin will appear here.":"Import Sheet9 to start managing records."}</p>{(records.length>0||isAdmin)&&<Button type="button" size="sm" variant="outline" onClick={()=>records.length?resetFilters():setShowImport(true)}>{records.length?"Clear filters":"Open import"}</Button>}</div>}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-xs text-muted-foreground"><span>Showing {filtered.length?current*pageSize+1:0}–{Math.min((current+1)*pageSize,filtered.length)} of {filtered.length}</span><div className="flex items-center gap-2"><Button type="button" size="icon" variant="outline" className="size-8" aria-label="Previous page" disabled={!current} onClick={()=>setPage(current-1)}><ChevronLeft/></Button><span className="tabular-nums">Page {current+1} of {pages}</span><Button type="button" size="icon" variant="outline" className="size-8" aria-label="Next page" disabled={current+1>=pages} onClick={()=>setPage(current+1)}><ChevronRight/></Button></div></div>
         </div>
       </>}
+      <Dialog open={Boolean(detail)} onOpenChange={open=>{if(!open)setDetailId(null);}}><DialogContent className="w-[95vw] max-w-3xl max-h-[90dvh] overflow-y-auto">
+        <DialogHeader><DialogTitle>{detail?.name||"Candidate details"}</DialogTitle><DialogDescription>Record #{detail?detail.rowNumber-1:""} · {detail&&canEditRecord(detail)?"Editor":"Viewer · Read only"}</DialogDescription></DialogHeader>
+        {detail&&<div className="space-y-4">
+          <div className="rounded-lg border bg-muted/20 p-3"><h3 className="mb-2 text-sm font-semibold">Assignment & instructions</h3>{ownerLabels(detail)}</div>
+          {[{title:"Candidate profile",keys:["name","phone","email","course","month"]},{title:"Calling activity",keys:["callingDate","message","callingStatus","callingRemark"]},{title:"Interview schedule & outcome",keys:["date","timeSlot","status","cancellationReason","feedback","cvReceived"]}].map(group=><section key={group.title} className="rounded-lg border p-3"><h3 className="mb-3 text-sm font-semibold">{group.title}</h3><dl className="grid gap-3 sm:grid-cols-2">{fields.filter(([field])=>group.keys.includes(field)).map(([field,label])=><div key={field} className={"min-w-0 "+(["callingRemark","cancellationReason","feedback"].includes(field)?"sm:col-span-2":"")}><dt className="text-xs font-medium text-muted-foreground">{label}</dt><dd className="mt-1 whitespace-pre-wrap break-words text-sm">{detail[field]||"NA"}</dd></div>)}</dl></section>)}
+          <DialogFooter><Button type="button" variant="outline" onClick={()=>setDetailId(null)}>Close</Button>{canEditRecord(detail)&&<Button type="button" onClick={()=>{setDetailId(null);openRecord(detail);}}>Edit permitted fields</Button>}</DialogFooter>
+        </div>}
+      </DialogContent></Dialog>
       <Dialog open={isAdmin&&Boolean(assignment)} onOpenChange={open=>{if(!open&&!assign.isPending)setAssignment(null);}}><DialogContent className="w-[95vw] max-w-2xl max-h-[90dvh] overflow-y-auto">
         <DialogHeader><DialogTitle>Share individual candidate</DialogTitle><DialogDescription>{assignment?.name||"Unnamed candidate"} · Select active employees and choose a permission for each. No whole-sheet access is required.</DialogDescription></DialogHeader>
         <div className="space-y-3">
