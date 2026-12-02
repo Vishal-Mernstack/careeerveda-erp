@@ -11,6 +11,8 @@ import {
   appendSheetRow,
   createPipelineSheet,
   getCustomerRecords,
+  inspectStudentSourceTabs,
+  configureStudentSource,
   getSheetsStatus,
   listCandidateSourceTabs,
   listSheetTabs,
@@ -319,6 +321,19 @@ export const getCustomers = createServerFn({ method: "GET" })
       try{return await getCustomerRecords();}catch(error){if(error instanceof StudentSourceError)throw new AppError(error.message,422);throw error;}
     }),
   );
+
+export const getStudentSourceOptions=createServerFn({method:"GET"}).middleware([requireAuth]).handler(withSecurity(async({context}:{context:SheetsContext})=>{
+ assertAdmin(await requireSheetsUser(context));
+ return inspectStudentSourceTabs();
+}));
+export const saveStudentSource=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(z.object({sheetId:z.number().int().nonnegative()})).handler(withSecurity(async({context,data}:{context:SheetsContext;data:{sheetId:number}})=>{
+ const profile=await requireSheetsUser(context);assertAdmin(profile);
+ try{
+  const result=await configureStudentSource(data.sheetId,profile.id);
+  await logActivity({actorId:profile.id,action:"student_source_configured",entityType:"student_source",details:{sheetName:result.sheetName,count:result.count}});
+  return result;
+ }catch(error){if(error instanceof StudentSourceError)throw new AppError(error.message,422);throw error;}
+}));
 
 export const syncCandidatePipelineCounts = createServerFn({ method: "POST" })
   .middleware([requireAuth, requireSameOrigin])
