@@ -6,19 +6,22 @@ import { mockSheetAccess } from "./mock-access";
 import { requireSameOrigin, withSecurity, AppError } from "./security";
 import { getCollection, parseObjectId } from "./mongo";
 import { logActivity } from "./activity";
-import { parseMockSheet, SHEET9_HEADERS, resolveMockColumn, summarizeMockRecords, type MockField } from "@/lib/mock-sheet";
+import { parseMockSheet, SHEET9_HEADERS, resolveMockColumn, summarizeMockRecords, isMissingMockValue, type MockField } from "@/lib/mock-sheet";
 import { mergeMockAssignments, mockCandidateAccess, mockWorkflowError, maskMockCells, canEditMockField, type MockAssignment } from "@/lib/mock-workflow";
+import { readMongoStudentContacts } from "./students-mongo";
+import { buildStudentContactIndex, findStudentEmail, type StudentContactIndex } from "@/lib/student-contact-lookup";
 import { validateMockImportRow } from "@/lib/mock-import";
 type Context={user?:SessionUser;userId?:string};
 type Doc={_id:string;serial:string;cells:string[];version:number;updatedAt:Date;updatedBy:string;assignments?:MockAssignment[]};
 const collection=()=>getCollection<Doc>("crm_mock_interviews");
 const headers=[...SHEET9_HEADERS];
 const dataset="Sheet9";
-export const importMongoMockRows=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(z.object({rows:z.array(z.array(z.string().max(2000)).length(16)).min(1).max(100)})).handler(withSecurity(async ({context,data}:{context:Context;data:{rows:string[][]}})=>{
+export const importMongoMockRows=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(z.object({rows:z.array(z.array(z.string().max(2000)).min(16).max(17)).min(1).max(100)})).handler(withSecurity(async ({context,data}:{context:Context;data:{rows:string[][]}})=>{
  const profile=await requireSessionProfile(context);assertAdmin(profile);
  const seen=new Set<string>();
  const docs=data.rows.map((input,index)=>{
   const cells=input.map(v=>v.trim());
+  if(cells.length===16)cells.push("");
   try{validateMockImportRow(cells,index+1);}catch(error){throw new AppError(error instanceof Error?error.message:"Invalid candidate row",400);}
   const serial=cells[0]!;
   if(seen.has(serial))throw new AppError("Duplicate serial number in import batch: "+serial,400);
@@ -31,12 +34,38 @@ export const importMongoMockRows=createServerFn({method:"POST"}).middleware([req
  await logActivity({actorId:profile.id,action:"mock_mongo_import",entityType:"mock_interviews",entityId:dataset,details:{inserted:result.upsertedCount,existing:result.matchedCount}});
  return {inserted:result.upsertedCount,existing:result.matchedCount};
 }));
+let studentContactCache:{value:StudentContactIndex;expiresAt:number}|undefined;
+async function loadStudentContactIndex(){
+ const now=Date.now();
+ if(studentContactCache&&studentContactCache.expiresAt>now)return studentContactCache.value;
+ try{
+  const value=buildStudentContactIndex(await readMongoStudentContacts());
+  studentContactCache={value,expiresAt:now+60_000};
+  return value;
+ }catch(error){
+  console.warn("[student contact index]",error instanceof Error?error.name:"UnknownError");
+  return studentContactCache?.value??buildStudentContactIndex([]);
+ }
+}
+/** Fill an empty candidate email from the matching student register entry (never overwrites). */
+function withStudentEmails(docs:Doc[],index:StudentContactIndex){
+ const nameColumn=resolveMockColumn(headers,"name"),emailColumn=resolveMockColumn(headers,"email"),phoneColumn=resolveMockColumn(headers,"phone");
+ if(emailColumn<1)return docs;
+ return docs.map(doc=>{
+  const current=doc.cells[emailColumn]??"";
+  if(!isMissingMockValue(current))return doc;
+  const email=findStudentEmail({name:doc.cells[nameColumn]??"",phone:doc.cells[phoneColumn]??"",email:current},index);
+  if(!email)return doc;
+  const cells=[...doc.cells];cells[emailColumn]=email;
+  return {...doc,cells};
+ });
+}
 function serializeRows(docs:Doc[],profile:SessionUser,sheetAccess:"admin"|"edit"|"view"|"none",sharedOnly=false){
  const records=docs.sort((a,b)=>Number(a.serial)-Number(b.serial)).flatMap(doc=>{
    const access=mockCandidateAccess(profile,doc.assignments??[],sheetAccess,sharedOnly);
    if(access==="none")return [];
    const assignments:MockAssignment[]=(doc.assignments??[]).filter(a=>profile.role==="admin"||a.userId===profile.id&&a.department===profile.department);
-   const visibleCells=maskMockCells(profile,doc.cells);
+   const visibleCells=maskMockCells(profile,doc.cells,assignments);
    return parseMockSheet(dataset,[headers,visibleCells]).records.map(record=>({...record,editableFields:record.editableFields.filter(field=>canEditMockField(profile,assignments,field)),recordId:doc._id,version:doc.version,rowNumber:Number(doc.serial)+1,sourceVersion:"",assignments,recordAccess:access}));
  });
  return {access:sheetAccess,records,summary:summarizeMockRecords(records),generatedAt:new Date().toISOString()};
@@ -47,7 +76,8 @@ export const listMongoMockRows=createServerFn({method:"GET"}).middleware([requir
  const filter=profile.role==="admin"?{}:{assignments:{$elemMatch:{userId:profile.id,department:profile.department,...(access==="view"||access==="edit"?{}:{permission:{$in:["view","edit"]}})}}};
  const docs=await (await collection()).find(filter).sort({_id:1}).limit(5001).toArray();
  if(docs.length>5000)throw new AppError("Dataset exceeds dashboard limit; server pagination required",400);
- return serializeRows(docs,profile,access);
+ const contactIndex=await loadStudentContactIndex();
+ return serializeRows(withStudentEmails(docs,contactIndex),profile,access);
 }));
 export const listSharedMockCandidates=createServerFn({method:"GET"}).middleware([requireAuth]).handler(withSecurity(async ({context}:{context:Context})=>{
  const profile=await requireSessionProfile(context);
@@ -57,7 +87,8 @@ export const listSharedMockCandidates=createServerFn({method:"GET"}).middleware(
  const recipient=hasSheet?{userId:profile.id,department:profile.department}:{userId:profile.id,department:profile.department,permission:{$in:["view","edit"]}};
  const docs=await (await collection()).find({assignments:{$elemMatch:recipient}}).sort({_id:1}).limit(5001).toArray();
  if(docs.length>5000)throw new AppError("Shared dataset exceeds dashboard limit",400);
- return serializeRows(docs,profile,sheetAccess,true);
+ const contactIndex=await loadStudentContactIndex();
+ return serializeRows(withStudentEmails(docs,contactIndex),profile,sheetAccess,true);
 }));
 async function getEditableCandidate(profile:SessionUser,recordId:string,version:number){
  const col=await collection();
@@ -69,7 +100,7 @@ async function getEditableCandidate(profile:SessionUser,recordId:string,version:
 }
 export const updateMongoMockField=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(z.object({recordId:z.string().regex(/^Sheet9:[1-9][0-9]{0,8}$/),version:z.number().int().positive(),field:z.string().max(40),value:z.string().max(2000)})).handler(withSecurity(async ({context,data}:{context:Context;data:{recordId:string;version:number;field:string;value:string}})=>{
  const profile=await requireSessionProfile(context);
- if(!Object.prototype.hasOwnProperty.call({name:1,phone:1,email:1,course:1,month:1,callingDate:1,message:1,callingStatus:1,callingRemark:1,date:1,timeSlot:1,status:1,cancellationReason:1,feedback:1,cvReceived:1},data.field))throw new AppError("Field is not editable",400);
+ if(!Object.prototype.hasOwnProperty.call({name:1,phone:1,email:1,course:1,month:1,callingDate:1,message:1,callingStatus:1,callingRemark:1,date:1,timeSlot:1,status:1,cancellationReason:1,feedback:1,cvReceived:1,score:1},data.field))throw new AppError("Field is not editable",400);
  const column=resolveMockColumn(headers,data.field as MockField);
  if(column<1)throw new AppError("Field is not editable",400);
  const {col,doc}=await getEditableCandidate(profile,data.recordId,data.version);
@@ -84,10 +115,10 @@ export const updateMongoMockField=createServerFn({method:"POST"}).middleware([re
  return {ok:true};
 }));
 
-const editableFields=["name","phone","email","course","month","callingDate","message","callingStatus","callingRemark","date","timeSlot","status","cancellationReason","feedback","cvReceived"] as const;
+const editableFields=["name","phone","email","course","month","callingDate","message","callingStatus","callingRemark","date","timeSlot","status","cancellationReason","feedback","cvReceived","score"] as const;
 export const updateMongoMockRecord=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(z.object({
  recordId:z.string().regex(/^Sheet9:[1-9][0-9]{0,8}$/),version:z.number().int().positive(),
- changes:z.array(z.object({field:z.enum(editableFields),value:z.string().max(2000)})).min(1).max(15)
+ changes:z.array(z.object({field:z.enum(editableFields),value:z.string().max(2000)})).min(1).max(16)
 })).handler(withSecurity(async ({context,data}:{context:Context;data:{recordId:string;version:number;changes:{field:typeof editableFields[number];value:string}[]}})=>{
  const profile=await requireSessionProfile(context);
  const {col,doc}=await getEditableCandidate(profile,data.recordId,data.version);
@@ -126,7 +157,7 @@ export const assignMongoMockCandidate=createServerFn({method:"POST"}).middleware
  if(!doc)throw new AppError("Record changed; refresh before assigning",409);
  const ids=await Promise.all(userIds.map(id=>parseObjectId(id)));
  const validIds=ids.filter((id):id is NonNullable<typeof id>=>Boolean(id));
- const users=await (await getCollection<UserDoc>("users")).find({_id:{$in:validIds},active:{$ne:false},role:"member"}).toArray();
+ const users=await (await getCollection<UserDoc>("users")).find({_id:{$in:validIds},active:{$ne:false},role:"member"},{projection:{fullName:1,department:1,role:1,active:1}}).toArray();
  if(users.length!==userIds.length)throw new AppError("Select only active employees",400);
  const eligible:Pick<MockAssignment,"userId"|"name"|"department">[]=users.map(u=>({userId:String(u._id),name:u.fullName,department:u.department??null}));
  const permissions=Object.fromEntries(data.recipients.map(r=>[r.userId,r.permission]));

@@ -67,7 +67,9 @@ export const listMyTasks = createServerFn({ method: "GET" })
       const data = await tasks.find(filter).sort({ createdAt: -1 }).toArray();
       const ids = (await Promise.all([...new Set(data.map(t=>t.assignedBy))].map(id=>parseObjectId(id)))).filter((id): id is ObjectId => Boolean(id));
       const users = await getCollection<UserDoc>("users");
-      const creators = await users.find({_id:{$in:ids}}).toArray();
+      const creators = await users
+        .find({ _id: { $in: ids } }, { projection: { fullName: 1, role: 1 } })
+        .toArray();
       const byId = new Map(creators.map(u=>[String(u._id),u]));
       return data.map(t=>mapTask(t,byId.get(t.assignedBy)));
     }),
@@ -210,6 +212,9 @@ export const listTaskRecipients = createServerFn({ method: "GET" })
     const profile = await requireSessionProfile(context);
     if (!canAssignTasks(profile)) throw new AppError("Forbidden", 403);
     const users = await getCollection<UserDoc>("users");
-    const rows = await users.find({ active: { $ne: false } }).sort({ fullName: 1 }).toArray();
+    const rows = await users
+      .find({ active: { $ne: false } }, { projection: { fullName: 1, department: 1 } })
+      .sort({ fullName: 1 })
+      .toArray();
     return rows.map(u => ({ id: String(u._id), fullName: u.fullName, department: u.department }));
   }));

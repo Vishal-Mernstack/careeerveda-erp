@@ -5,7 +5,7 @@ import {isMissingMockValue,normalizeIntakeMonth} from "./mock-sheet";
 export const STUDENT_CSV_HEADERS=["Customer Name","Customer Email","Customer Phone","Course","Month"] as const;
 export const studentFields=["name","email","phone","course","month"] as const;
 export type StudentImportRow=Record<typeof studentFields[number],string>;
-export type StudentEnrollment=StudentImportRow&{id:string;dataQuality:string[];sourceRow:number|null};
+export type StudentEnrollment=StudentImportRow&{id:string;dataQuality:string[];sourceRow:number|null;version:number};
 const aliases=[
  ["Customer Name","Name","Student Name","Full Name","Candidate Name","Name of Student"],
  ["Customer Email","Email","Email ID","Email address","Student Email","Registered Email Address"],

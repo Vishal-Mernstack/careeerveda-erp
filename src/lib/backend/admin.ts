@@ -62,7 +62,7 @@ export const getAdminDashboard = createServerFn({ method: "GET" })
       const tasks = await getCollection<DashboardTask>("tasks");
       const eods = await getCollection<DashboardEod>("eod_reports");
       const [allUsers, allTasks, allEods] = await Promise.all([
-        users.find({}).toArray(),
+        users.find({}, { projection: { passwordHash: 0, mfaSecretEncrypted: 0 } }).toArray(),
         tasks.find({}).toArray(),
         eods.find({}).toArray(),
       ]);
@@ -122,7 +122,10 @@ export const listTeamProfiles = createServerFn({ method: "GET" })
       const profile = await requireSessionProfile(context);
       assertAdmin(profile);
       const users = await getCollection<UserDoc>("users");
-      const data = await users.find({}).sort({ fullName: 1 }).toArray();
+      const data = await users
+        .find({}, { projection: { passwordHash: 0, mfaSecretEncrypted: 0 } })
+        .sort({ fullName: 1 })
+        .toArray();
       return data.map(serializeUser);
     }),
   );

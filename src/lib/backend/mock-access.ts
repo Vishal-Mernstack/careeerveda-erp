@@ -29,7 +29,7 @@ export const getMyMockSheetAccess=createServerFn({method:"GET"}).middleware([req
 export const listMockSheetRecipients=createServerFn({method:"GET"}).middleware([requireAuth]).handler(withSecurity(async ({context}:{context:Context})=>{
   assertAdmin(await requireSessionProfile(context));
   const users=await getCollection<UserDoc>("users");
-  const members=await users.find({role:"member",active:{$ne:false}}).sort({fullName:1}).toArray();
+  const members=await users.find({role:"member",active:{$ne:false}},{projection:{fullName:1,email:1,department:1,role:1,active:1}}).sort({fullName:1}).toArray();
   const current=await (await grants()).find({}).toArray();
   const byId=new Map(current.map(g=>[g._id,g.permission]));
   return members.map(u=>({id:String(u._id),name:u.fullName,email:u.email,department:u.department,permission:byId.get(String(u._id))??"none"}));
@@ -40,7 +40,7 @@ export const setMockSheetRecipient=createServerFn({method:"POST"}).middleware([r
   const id=await parseObjectId(data.userId);
   if(!id)throw new AppError("Invalid employee",400);
   const users=await getCollection<UserDoc>("users");
-  const recipient=await users.findOne({_id:id,role:"member",active:{$ne:false}});
+  const recipient=await users.findOne({_id:id,role:"member",active:{$ne:false}},{projection:{_id:1}});
   if(!recipient)throw new AppError("Active member not found",404);
   const col=await grants();
   const key=String(recipient._id);

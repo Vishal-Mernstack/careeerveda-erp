@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { prepareMockImport, decodeMockImport, mockImportBatches } from "./mock-import";
 import { SHEET9_HEADERS } from "./mock-sheet";
-const row=["1","Synthetic candidate","+91 9000000000","","Data Analytics","June","01/12/2026","","booked","Call, confirm","03/12/2026","10:30:00","","","Line 1\nLine 2 with \"quotes\"",""];
+const row=["1","Synthetic candidate","+91 9000000000","","Data Analytics","June","01/12/2026","","booked","Call, confirm","03/12/2026","10:30:00","","","Line 1\nLine 2 with \"quotes\"","",""];
 const csv=(rows:readonly (readonly string[])[],delimiter=",")=>rows.map(r=>r.map(v=>'"'+v.replace(/"/g,'""')+'"').join(delimiter)).join("\r\n");
 describe("Sheet9 import",()=>{
  it("reads UTF-8 BOM CSV, commas, escaped quotes, line breaks and blank fields",()=>{

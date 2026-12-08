@@ -2,28 +2,34 @@ import type { MockField } from "./mock-sheet";
 
 export type WorkflowDepartment="HR"|"Backend";
 export type MockAssignment={userId:string;name:string;department:string|null;permission?:"view"|"edit";assignedBy:string;assignedAt:string;message?:string;messageUpdatedAt?:string;messageUpdatedBy?:string};
-export const MOCK_OUTCOMES=["Scheduled","Completed","Pending","Cancelled","Rescheduled","No show"] as const;
+export const MOCK_OUTCOMES=["Done","Pending","Cancelled"] as const;
 type Actor={id:string;role:string;department:string|null};
 const statusKey=(value:string)=>value.trim().toLowerCase();
 const cancelled=(value:string)=>["cancelled","canceled"].includes(statusKey(value));
 /** The browser and server use the same field policy; row access is checked separately. */
 export function canEditMockField(actor:Actor,assignments:MockAssignment[],field:MockField):boolean {
  if(actor.role==="admin")return true;
- if(!assignments.some(a=>a.userId===actor.id&&a.department===actor.department))return false;
+ const own=assignments.find(a=>a.userId===actor.id&&a.department===actor.department);
+ if(!own)return false;
  if(["name","email","phone","course","month","id"].includes(field))return false;
+ // An explicit per-candidate Editor share grants every workflow activity on that
+ // record, regardless of the recipient's department.
+ if(own.permission==="edit")return true;
  if(actor.department!=="HR"&&actor.department!=="Backend")return false;
  if(["callingDate","message","callingStatus","callingRemark","whatsappStatus"].includes(field))return actor.department==="Backend";
  if(["date","timeSlot"].includes(field))return true;
- if(!assignments.some(a=>a.userId===actor.id&&a.department===actor.department))return false;
  if(field==="status"||field==="cancellationReason")return true;
- return actor.department==="HR"&&["feedback","cvReceived"].includes(field);
+ return actor.department==="HR"&&["feedback","cvReceived","score"].includes(field);
 }
-/** Mask private department notes before parsing or serializing candidate records. */
-export function maskMockCells(actor:Actor,cells:string[]):string[]{
+/** Mask private department notes before parsing or serializing candidate records.
+ * An explicitly shared record is returned in full so the recipient can see the
+ * details they were given. */
+export function maskMockCells(actor:Actor,cells:string[],assignments:MockAssignment[]=[]):string[]{
  const result=[...cells];
  if(actor.role==="admin")return result;
+ if(assignments.some(a=>a.userId===actor.id&&a.department===actor.department&&a.permission))return result;
  if(actor.department!=="Backend")for(const index of [6,7,8,9])result[index]="";
- if(actor.department!=="HR")for(const index of [14,15])result[index]="";
+ if(actor.department!=="HR")for(const index of [14,15,16])result[index]="";
  return result;
 }
 export function mockWorkflowError(actor:Actor,assignments:MockAssignment[],beforeStatus:string,afterStatus:string,changes:MockField[],reason:string):string|null{
@@ -31,21 +37,26 @@ export function mockWorkflowError(actor:Actor,assignments:MockAssignment[],befor
   if(changes.some(field=>!canEditMockField(actor,assignments,field)))return "This field is not editable by your department.";
   const protectedFields=changes.filter(field=>["status","cancellationReason","feedback","cvReceived"].includes(field));
   if(!protectedFields.length)return null;
-  const assigned=assignments.some(a=>a.userId===actor.id&&a.department===actor.department);
+  const assigned=assignments.find(a=>a.userId===actor.id&&a.department===actor.department);
   if(!assigned)return "Assign this candidate to your account before updating interview outcomes.";
+  const explicitEdit=assigned.permission==="edit";
   const hr=actor.department==="HR";
   const backend=actor.department==="Backend";
-  if(!hr&&!backend)return "Interview outcomes require an assigned HR or Backend member.";
-  if(protectedFields.some(field=>field==="feedback"||field==="cvReceived")&&!hr)return "Interview feedback and CV status are managed by HR.";
+  if(!explicitEdit){
+    if(!hr&&!backend)return "Interview outcomes require an assigned HR or Backend member.";
+    if(protectedFields.some(field=>field==="feedback"||field==="cvReceived")&&!hr)return "Interview feedback and CV status are managed by HR.";
+  }
   if(protectedFields.includes("status")){
     const next=statusKey(afterStatus);
     if(!MOCK_OUTCOMES.some(value=>statusKey(value)===next))return "Select a valid interview outcome.";
-    if(cancelled(afterStatus)&&!backend)return "Only the assigned Backend member can cancel this interview.";
-    if(!cancelled(afterStatus)&&!hr)return "Only the assigned HR member can record a non-cancelled interview outcome.";
-    if(cancelled(beforeStatus)&&!cancelled(afterStatus))return "Ask an admin to reopen a cancelled interview.";
+    if(!explicitEdit){
+      if(cancelled(afterStatus)&&!backend)return "Only the assigned Backend member can cancel this interview.";
+      if(!cancelled(afterStatus)&&!hr)return "Only the assigned HR member can record a non-cancelled interview outcome.";
+      if(cancelled(beforeStatus)&&!cancelled(afterStatus))return "Ask an admin to reopen a cancelled interview.";
+    }
   }
   if(protectedFields.includes("cancellationReason")){
-    if(cancelled(afterStatus)?!backend:!hr)return cancelled(afterStatus)?"Cancellation reason must be entered by assigned Backend.":"Pending reason must be entered by assigned HR.";
+    if(!explicitEdit&&(cancelled(afterStatus)?!backend:!hr))return cancelled(afterStatus)?"Cancellation reason must be entered by assigned Backend.":"Pending reason must be entered by assigned HR.";
     if(!cancelled(afterStatus)&&statusKey(afterStatus)!=="pending"&&reason.trim())return "Set the interview status to Pending or Cancelled before entering a reason.";
   }
   if((protectedFields.includes("status")||protectedFields.includes("cancellationReason"))&&(cancelled(afterStatus)||statusKey(afterStatus)==="pending")){

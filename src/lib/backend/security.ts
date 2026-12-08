@@ -141,16 +141,20 @@ export function applySecurityHeaders(response: Response): Response {
   };
   headers.set("Cache-Control", "private, no-store");
   headers.set("X-Robots-Tag","noindex, nofollow");
-  if(isProduction())set("Strict-Transport-Security","max-age=31536000");
+  if(isProduction())set("Strict-Transport-Security","max-age=31536000; includeSubDomains");
   set("X-Content-Type-Options", "nosniff");
   set("Referrer-Policy", "no-referrer");
   set("X-Frame-Options", "DENY");
   set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
   set("Cross-Origin-Opener-Policy", "same-origin");
   set("Cross-Origin-Resource-Policy", "same-origin");
+  set("X-Permitted-Cross-Domain-Policies", "none");
+  set("X-DNS-Prefetch-Control", "off");
 
   const contentType = headers.get("content-type") || "";
-  if (contentType.includes("text/html")) {
+  // In report-only mode the route supplies a nonce-based report-only policy;
+  // emitting the generic enforcing policy too would block hydration scripts.
+  if (contentType.includes("text/html") && process.env["CSP_MODE"] !== "report-only") {
     set(
       "Content-Security-Policy",
       [
@@ -207,12 +211,32 @@ export function createRateLimiter({
   };
 }
 
+/**
+ * Trust forwarding headers only when a known proxy overwrites them. On an
+ * arbitrary host `x-forwarded-for` is attacker-controlled, so it is ignored
+ * unless the deployment explicitly opts in.
+ */
+function trustedProxy(): boolean {
+  return (
+    process.env["VERCEL"] === "1" ||
+    process.env["RENDER"] === "true" ||
+    process.env["TRUST_PROXY"] === "1"
+  );
+}
+
 export function getClientIp(request: Request): string {
-  // Prefer a platform-provided, trusted header. `x-forwarded-for` is spoofable
-  // unless your edge overwrites it; use it only as a last resort.
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0]?.trim() || "unknown";
-  return request.headers.get("x-real-ip") || "unknown";
+  const candidates = trustedProxy()
+    ? [
+        request.headers.get("x-vercel-forwarded-for"),
+        request.headers.get("x-forwarded-for"),
+        request.headers.get("x-real-ip"),
+      ]
+    : [request.headers.get("x-real-ip")];
+  for (const value of candidates) {
+    const ip = value?.split(",")[0]?.trim();
+    if (ip) return ip;
+  }
+  return "unknown";
 }
 
 export function assertMutatingRequest(request: Request) {
@@ -280,8 +304,7 @@ function loginRateState(): Map<string, RateEntry> {
 }
 
 function clientIp(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return forwarded || request.headers.get("x-real-ip")?.trim() || "unknown";
+  return getClientIp(request);
 }
 
 /**

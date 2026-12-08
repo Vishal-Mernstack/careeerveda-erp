@@ -91,9 +91,12 @@ export const listAdminEodReports = createServerFn({ method: "GET" })
         const usersCol = await getCollection<UserDoc>("users");
         const users = employee
           ? await usersCol
-              .find({ fullName: { $regex: escapeRegex(employee), $options: "i" } })
+              .find(
+                { fullName: { $regex: escapeRegex(employee), $options: "i" } },
+                { projection: { fullName: 1, department: 1 } },
+              )
               .toArray()
-          : await usersCol.find({}).toArray();
+          : await usersCol.find({}, { projection: { fullName: 1, department: 1 } }).toArray();
         const usersById = new Map(users.map((user) => [String(user._id), user]));
 
         const filter: Filter<EodDoc> = { reportDate: data.date };
@@ -126,7 +129,9 @@ export const getAdminEmployeeEodReports = createServerFn({ method: "GET" })
       assertAdmin(profile);
       const oid = await parseObjectId(data.userId);
       const usersCol = await getCollection<UserDoc>("users");
-      const user = oid ? await usersCol.findOne({ _id: oid }) : null;
+      const user = oid
+        ? await usersCol.findOne({ _id: oid }, { projection: { fullName: 1, department: 1 } })
+        : null;
       const col = await getCollection<EodDoc>("eod_reports");
       const reports = await col
         .find({ userId: data.userId })

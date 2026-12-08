@@ -17,6 +17,7 @@ import { assertUserRateLimit } from "./api-rate-limit";
 import {
   AppError,
   assertProductionSafeConfig,
+  getClientIp,
   isProduction,
   requireSameOrigin,
   withSecurity,
@@ -218,7 +219,12 @@ export const loginFn = createServerFn({ method: "POST" })
         if(requiresMfa(user)){
           if(!user.mfaSecretEncrypted){
             await logActivity({actorId:String(user._id),action:"security_mfa_enrollment_required",entityType:"authentication"});
-            throw new AppError("Administrator authenticator enrollment required. Contact your authorized system operator.",403);
+            throw new AppError("Additional verification is required. Contact an administrator.",403);
+          }
+          if(!data.otp){
+            // Password is valid, but the second factor is not submitted yet.
+            // Return a challenge without creating a session or setting a cookie.
+            return { ok: false as const, mfaRequired: true as const };
           }
           const {decryptTotp,matchTotp}=await import("./totp");
           const key=process.env["MFA_ENCRYPTION_KEY"]??"";
@@ -235,7 +241,7 @@ export const loginFn = createServerFn({ method: "POST" })
         const token = await sign(user,mfaVerified);
         await logActivity({actorId:String(user._id),action:"security_login_success",entityType:"authentication"});
         setCookie(COOKIE_NAME, token, { ...cookieOptions(), maxAge: SESSION_MAX_AGE_SECONDS });
-        return { ok: true, user: toSessionUser(user) };
+        return { ok: true as const, user: toSessionUser(user) };
       },
     ),
   );
@@ -272,7 +278,7 @@ export async function requireSessionProfile(context: { user?: SessionUser | { id
 export async function seedDefaultUsers(){throw new AppError("Default accounts disabled. Use the local administrator provisioning script.",403);}
 async function distributedLoginLimit(request:Request,email:string) {
  const now=Date.now(), windowMs=15*60*1000, bucket=Math.floor(now/windowMs);
- const ip=(request.headers.get("x-vercel-forwarded-for")??request.headers.get("x-real-ip")??"unknown").slice(0,128);
+ const ip=getClientIp(request).slice(0,128);
  const col=await getCollection<{_id:string;count:number;expiresAt:Date}>("login_rate_limits");
  await col.createIndex({expiresAt:1},{expireAfterSeconds:0});
  for(const [key,max] of [["account:"+email.trim().toLowerCase(),10],["ip:"+ip,60]] as const){

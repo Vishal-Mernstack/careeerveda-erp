@@ -312,7 +312,10 @@ export const listShareRecipients = createServerFn({ method: "GET" })
       assertAdmin(profile);
       const collection = await getCollection<UserDoc>("users");
       const users = await collection
-        .find({ active: { $ne: false } })
+        .find(
+          { active: { $ne: false } },
+          { projection: { fullName: 1, email: 1, department: 1, role: 1, active: 1 } },
+        )
         .sort({ fullName: 1 })
         .toArray();
       const recipients: ShareRecipient[] = users.map((user) => ({

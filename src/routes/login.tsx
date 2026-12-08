@@ -18,7 +18,8 @@ export const Route = createFileRoute("/login")({
 function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [otp,setOtp]=useState("");
+  const [otp, setOtp] = useState("");
+  const [mfaRequired, setMfaRequired] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -27,13 +28,29 @@ function LoginPage() {
     setError(null);
     setLoading(true);
     try {
-      await loginFn({ data: { email, password, ...(otp?{otp}:{}) } });
+      const result = await loginFn({
+        data: { email, password, ...(mfaRequired && otp ? { otp } : {}) },
+      });
+      // A correct password on an MFA-protected account returns a challenge
+      // instead of a session. Only then is the authenticator field shown.
+      if ("mfaRequired" in result && result.mfaRequired) {
+        setMfaRequired(true);
+        setOtp("");
+        return;
+      }
       window.location.replace("/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");
     } finally {
       setLoading(false);
     }
+  }
+
+  function useDifferentAccount() {
+    setMfaRequired(false);
+    setOtp("");
+    setPassword("");
+    setError(null);
   }
 
   return (
@@ -45,8 +62,9 @@ function LoginPage() {
           </div>
           <CardTitle className="text-2xl text-slate-950">Team Task & EOD</CardTitle>
           <CardDescription>
-            Sign in to your private workspace. Work is visible only to you and Super Admin unless
-            explicitly shared.
+            {mfaRequired
+              ? "Enter the 6-digit code from your authenticator app to finish signing in."
+              : "Sign in to your private workspace. Work is visible only to you and Super Admin unless explicitly shared."}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -56,40 +74,79 @@ function LoginPage() {
                 <AlertDescription>{error}</AlertDescription>
               </Alert>
             ) : null}
-            <div className="space-y-2">
-              <Label htmlFor="email">Email</Label>
-              <Input
-                id="email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-                autoComplete="email"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="password">Password</Label>
-              <Input
-                id="password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                autoComplete="current-password"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="otp">Authenticator code</Label>
-              <Input id="otp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" value={otp} onChange={e=>setOtp(e.target.value.replace(/[^0-9]/g,"").slice(0,6))} placeholder="6-digit code"/>
-              <p className="text-xs text-slate-500">Required for enrolled accounts and all production administrators. Leave blank only if your employee account has not been enrolled.</p>
-            </div>
-            <Button
-              type="submit"
-              className="w-full bg-blue-900 hover:bg-blue-800"
-              disabled={loading}
-            >
-              {loading ? "Signing in..." : "Sign in"}
-            </Button>
+            {mfaRequired ? (
+              <>
+                <p className="text-sm text-slate-600">
+                  Signing in as <span className="font-medium text-slate-900">{email}</span>
+                </p>
+                <div className="space-y-2">
+                  <Label htmlFor="otp">Authenticator code</Label>
+                  <Input
+                    id="otp"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    autoFocus
+                    maxLength={6}
+                    pattern="[0-9]{6}"
+                    value={otp}
+                    onChange={(e) => setOtp(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
+                    placeholder="6-digit code"
+                    required
+                  />
+                  <p className="text-xs text-slate-500">
+                    Open Google Authenticator and enter the current code for this account.
+                  </p>
+                </div>
+                <Button
+                  type="submit"
+                  className="w-full bg-blue-900 hover:bg-blue-800"
+                  disabled={loading || otp.length !== 6}
+                >
+                  {loading ? "Verifying..." : "Verify code"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="w-full"
+                  onClick={useDifferentAccount}
+                  disabled={loading}
+                >
+                  Use a different account
+                </Button>
+              </>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  <Label htmlFor="email">Email</Label>
+                  <Input
+                    id="email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                    autoComplete="email"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="password">Password</Label>
+                  <Input
+                    id="password"
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    autoComplete="current-password"
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  className="w-full bg-blue-900 hover:bg-blue-800"
+                  disabled={loading}
+                >
+                  {loading ? "Signing in..." : "Sign in"}
+                </Button>
+              </>
+            )}
           </form>
         </CardContent>
       </Card>

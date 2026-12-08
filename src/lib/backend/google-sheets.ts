@@ -393,27 +393,38 @@ export async function getApplicationRow(
   rowNumber: number,
   sheetOverride?: string | null,
 ): Promise<ApplicationRowIdentity | null> {
+  if (!Number.isSafeInteger(rowNumber) || rowNumber < 2 || rowNumber > 1_000_000) return null;
   const sheetName = sheetOverride?.trim() || (await discoverPipelineSheets()).names.applications;
-  const data = await readSheetRows(null, sheetName);
-  const row = data.rows.find((entry) => entry.rowNumber === rowNumber);
-  if (!row) return null;
+  // Read only the header row and the requested row. Downloading the whole tab to
+  // serve one row is an availability risk on a quota-limited API.
+  const { sheets, spreadsheetId } = await getSheetsClient(sheetName);
+  const [headerResponse, rowResponse] = await Promise.all([
+    sheets.spreadsheets.values.get({
+      spreadsheetId,
+      range: a1SheetRange(sheetName, "A1:Z1"),
+    }),
+    sheets.spreadsheets.values.get({
+      spreadsheetId,
+      range: a1SheetRange(sheetName, `A${rowNumber}:Z${rowNumber}`),
+    }),
+  ]);
+  const headers = (headerResponse.data.values?.[0] ?? []).map((value) => String(value ?? ""));
+  const values = (rowResponse.data.values?.[0] ?? []).map((value) => String(value ?? ""));
+  if (!values.length) return null;
   const isApplicationTab =
-    data.headers.some((header) => normalizeHeader(header).includes("candidate name")) &&
-    (data.headers.some((header) => normalizeHeader(header) === "interview stage") ||
-      data.headers.some((header) => normalizeHeader(header).includes("call status")));
+    headers.some((header) => normalizeHeader(header).includes("candidate name")) &&
+    (headers.some((header) => normalizeHeader(header) === "interview stage") ||
+      headers.some((header) => normalizeHeader(header).includes("call status")));
   if (!isApplicationTab) return null;
-  const appIdIndex = findHeaderIndex(data.headers, "App ID");
-  const candidateIdIndex = findHeaderIndex(data.headers, "Candidate ID");
-  const candidateNameIndex = findHeaderIndex(data.headers, "Candidate Name");
-  const companyNameIndex = findHeaderIndex(data.headers, "Company Name");
+  const row: SheetRow = { rowNumber, values };
   return {
     sheetName,
-    headers: data.headers,
-    values: row.values,
-    appId: cell(row, appIdIndex),
-    candidateId: cell(row, candidateIdIndex),
-    candidateName: cell(row, candidateNameIndex),
-    companyName: cell(row, companyNameIndex),
+    headers,
+    values,
+    appId: cell(row, findHeaderIndex(headers, "App ID")),
+    candidateId: cell(row, findHeaderIndex(headers, "Candidate ID")),
+    candidateName: cell(row, findHeaderIndex(headers, "Candidate Name")),
+    companyName: cell(row, findHeaderIndex(headers, "Company Name")),
   };
 }
 

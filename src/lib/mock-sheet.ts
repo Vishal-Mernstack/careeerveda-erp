@@ -65,7 +65,7 @@ function stateOf(status:string, calling:string, date:string) {
   return "Not recorded";
 }
 // The canonical workbook has a serial number followed by 15 editable fields.
-export const SHEET9_HEADERS = ["S.No","Name","Phn no","Email id","Course","Month","Calling date","Message","Calling status","Calling remark","Booked Date","Time slot","Interview status","Pending/cancellation reason","Feedback","CV received"] as const;
+export const SHEET9_HEADERS = ["S.No","Name","Phn no","Email id","Course","Month","Calling date","Message","Calling status","Calling remark","Booked Date","Time slot","Interview status","Pending/cancellation reason","Feedback","CV received","Rating"] as const;
 function mockHeaderKey(value:string) {
   return headerKey(String(value??"").replace(/&(?:nbsp|#160|#x20|#32);/gi," "));
 }

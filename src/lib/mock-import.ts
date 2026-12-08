@@ -1,7 +1,9 @@
 import { detectMockColumns, isMissingMockValue, parseMockSheet, SHEET9_HEADERS, type MockField } from "./mock-sheet";
 import { headerKey } from "./sheet-quality";
 
-const columns:MockField[]=["name","phone","email","course","month","callingDate","message","callingStatus","callingRemark","date","timeSlot","status","cancellationReason","feedback","cvReceived"];
+const columns:MockField[]=["name","phone","email","course","month","callingDate","message","callingStatus","callingRemark","date","timeSlot","status","cancellationReason","feedback","cvReceived","score"];
+// Rating is an app-added column; older Sheet9 exports without it still import.
+const requiredColumns=columns.filter(field=>field!=="score");
 const serialKeys=new Set(["sno","serialno","srno","slno","serialnumber","srnumber"]);
 export type ImportPreview={rows:string[][];duplicates:number;format:string};
 const clean=(v:string)=>v.replace(/&(?:nbsp|#160|#x20|#32);/gi," ").trim();
@@ -30,13 +32,17 @@ export function readDelimited(text:string,delimiter:string):string[][]{
 function mapping(row:string[]){
   const serial=row.map((v,i)=>serialKeys.has(key(v))?i:-1).filter(i=>i>=0);
   const recognized=detectMockColumns(row);
-  if(serial.length!==1||columns.some(field=>recognized[field]===undefined))return null;
-  const indices=[serial[0]!,...columns.map(field=>recognized[field]!)];
-  return new Set(indices).size===16?indices:null;
+  if(serial.length!==1||requiredColumns.some(field=>recognized[field]===undefined))return null;
+  const indices=[serial[0]!,...columns.map(field=>recognized[field]??-1)];
+  const used=indices.filter(index=>index>=0);
+  if(new Set(used).size!==used.length)return null;
+  // Drop the optional Rating column when the source has no such header.
+  while(indices.length>1&&indices[indices.length-1]===-1)indices.pop();
+  return indices;
 }
 export function validateMockImportRow(cells:string[],rowNumber:number){
   const label="Row "+rowNumber+": ";
-  if(cells.length!==16)throw new Error(label+"expected 16 fields.");
+  if(cells.length!==16&&cells.length!==17)throw new Error(label+"expected 16 or 17 fields.");
   if(!/^[1-9][0-9]{0,8}$/.test(cells[0]??""))throw new Error(label+"S.No must be a unique positive whole number (1–999999999).");
   if(cells.slice(1,4).every(isMissingMockValue))throw new Error(label+"enter at least one name, phone or email.");
   const long=cells.findIndex(v=>v.length>2000);
@@ -66,7 +72,7 @@ export function prepareMockImport(input:string):ImportPreview{
       if(map){source=candidate;indices=map;headerIndex=i;format=delimiter==="\t"?"TSV":delimiter===";"?"Semicolon CSV":"CSV";break;}
     }catch(error){parseError=error;}
   }
-  if(!source||!indices)throw new Error("Could not recognize all 16 Sheet9 headers. Download the template, copy the data under the matching headings, and save as CSV UTF-8."+(explicit&&parseError instanceof Error?" "+parseError.message:""));
+  if(!source||!indices)throw new Error("Could not recognize all Sheet9 headers. Download the template, copy the data under the matching headings, and save as CSV UTF-8."+(explicit&&parseError instanceof Error?" "+parseError.message:""));
   const rows:string[][]=[],seen=new Map<string,string>();let duplicates=0;
   for(let i=headerIndex+1;i<source.length;i++){
     const row=source[i]!;
@@ -74,7 +80,7 @@ export function prepareMockImport(input:string):ImportPreview{
     const repeated=mapping(row);
     if(repeated){indices=repeated;continue;}
     const allowed=new Set(indices);
-    if(row.some((v,j)=>!allowed.has(j)&&v.trim()))throw new Error("Row "+(i+1)+": unexpected populated column outside the 16 Sheet9 fields.");
+    if(row.some((v,j)=>!allowed.has(j)&&v.trim()))throw new Error("Row "+(i+1)+": unexpected populated column outside the Sheet9 fields.");
     const cells=indices.map(j=>clean(row[j]??""));
     validateMockImportRow(cells,i+1);
     const serial=cells[0]!,fingerprint=JSON.stringify(cells);
