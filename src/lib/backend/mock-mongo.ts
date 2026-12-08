@@ -24,8 +24,7 @@ export const importMongoMockRows=createServerFn({method:"POST"}).middleware([req
   const cells=padMockCells(input.map(v=>v.trim()));
   try{validateMockImportRow(cells,index+1);}catch(error){throw new AppError(error instanceof Error?error.message:"Invalid candidate row",400);}
   const serial=cells[0]!;
-  if(seen.has(serial))throw new AppError("Duplicate serial number in import batch: "+serial,400);
-  seen.add(serial);
+  if(!isMissingMockValue(serial)){if(seen.has(serial))throw new AppError("Duplicate serial number in import batch: "+serial,400);seen.add(serial);}
  }
  // Serialize imports across server instances, but not employee edits. Existing
  // records are updated using their version so concurrent edits cannot be lost.
