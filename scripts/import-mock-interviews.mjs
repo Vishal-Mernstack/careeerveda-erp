@@ -1,16 +1,16 @@
 // Run from repository root: node --env-file=.env scripts/import-mock-interviews.mjs <data.tsv|data.json> [--dry-run]
 import { readFile } from "node:fs/promises";
-const HEADERS=["S.No","Name","Phn no","Email id","Course","Month","Calling date","Message","Calling status","Calling remark","Booked Date","Time slot","Interview status","Pending/cancellation reason","Feedback","CV received"];
+const HEADERS=["S.No","Name","Phn no","Email id","Course","Month","Calling date","Message","Calling status","Calling remark","Booked Date","Time slot","Interview status","Pending/cancellation reason","Feedback","CV received","Rating","Email sent"];
 const normalize=v=>String(v??"").normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g,"");
 const file=process.argv[2];
 if(!file||file.startsWith("--"))throw new Error("Provide a TSV or JSON file path");
 const raw=await readFile(file,"utf8");
 const table=file.toLowerCase().endsWith(".json")?JSON.parse(raw):raw.replace(/^\uFEFF/,"").split(/\r?\n/).map(line=>line.split("\t")).filter(row=>row.some(v=>v.trim()));
-if(!Array.isArray(table)||!Array.isArray(table[0])||HEADERS.some((h,i)=>normalize(table[0][i])!==normalize(h))||table[0].slice(16).some(v=>String(v??"").trim()))throw new Error("Unexpected header; use the 16-column Sheet9 format");
+if(!Array.isArray(table)||!Array.isArray(table[0])||HEADERS.slice(0,16).some((h,i)=>normalize(table[0][i])!==normalize(h))||HEADERS.slice(16).some((h,i)=>String(table[0][i+16]??"").trim()&&normalize(table[0][i+16])!==normalize(h))||table[0].slice(18).some(v=>String(v??"").trim()))throw new Error("Unexpected header; use the Sheet9 format with optional Rating and Email sent");
 const seen=new Set();
 const docs=table.slice(1).filter(row=>row.some(v=>String(v??"").trim())).map((row,index)=>{
- if(!Array.isArray(row)||row.slice(16).some(v=>String(v??"").trim()))throw new Error("Unexpected extra cells at row "+(index+2));
- const cells=Array.from({length:16},(_,i)=>String(row[i]??"").trim());
+ if(!Array.isArray(row)||row.slice(18).some(v=>String(v??"").trim())||[16,17].some(i=>String(row[i]??"").trim()&&normalize(table[0][i])!==normalize(HEADERS[i])))throw new Error("Unexpected extra cells at row "+(index+2));
+ const cells=Array.from({length:18},(_,i)=>String(row[i]??"").trim());
  const serial=cells[0];
  if(!/^[1-9][0-9]{0,8}$/.test(serial)||seen.has(serial)||!cells.slice(1,4).some(v=>v&&!/^(na|n\/a|[-—–])$/i.test(v))||cells.some(v=>v.length>2000))throw new Error("Invalid or duplicate record at row "+(index+2));
  seen.add(serial);

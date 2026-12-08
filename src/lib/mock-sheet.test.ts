@@ -1,5 +1,5 @@
 import { describe,it,expect } from "vitest";
-import { parseMockSheet,uniqueMockRecords,displayMockValue,isMissingMockValue,mockRowSnapshot,resolveMockColumn,isMockInterviewSheet } from "./mock-sheet";
+import { MOCK_CALLING_STATUS_OPTIONS, normalizeMockCallingStatus, validMockCallingStatus, parseMockSheet,uniqueMockRecords,displayMockValue,isMissingMockValue,mockRowSnapshot,resolveMockColumn,isMockInterviewSheet } from "./mock-sheet";
 describe("mock interview ingestion",()=>{
   it("detects headers after titles and preserves physical row numbers",()=>{
     const result=parseMockSheet("Sheet2",[["December report"],[],["Student Name","Mock Score","Mock Status"],["Asha","8","Passed"],["Mock Status","Student Name","Mock Score"],["Pending","Ravi",""]]);
@@ -96,3 +96,24 @@ it("retains all 270 Sheet9 outreach rows including sparse records",()=>{
  expect(resolveMockColumn(headers,"cvReceived")).toBe(15);
  expect(resolveMockColumn([...headers,"Email"],"email")).toBe(-1);
  });
+
+it("preserves older MongoDB column positions and exposes optional tracking fields",()=>{
+ const headers=["S.No","Name","Phn no","Email id","Course","Month","Calling date","Message","Calling status","Calling remark","Booked Date","Time slot","Interview status","Pending/cancellation reason","Feedback","CV received","Rating","Email sent"];
+ const old=["1","Synthetic candidate","","","","","","","","","","","","","","No","4"];
+ const legacy=parseMockSheet("Sheet9",[headers,old]).records[0]!;
+ expect(legacy.cvReceived).toBe("Not yet");
+ expect(legacy.score).toBe("4");
+ expect(legacy.emailSent).toBe("");
+ expect(legacy.editableFields).toContain("emailSent");
+ expect(parseMockSheet("Sheet9",[headers,[...old,"Yes"]]).records[0]!.emailSent).toBe("Yes");
+});
+
+it("normalizes legacy calling statuses and accepts exactly the requested dropdown choices",()=>{
+ expect(new Set(MOCK_CALLING_STATUS_OPTIONS).size).toBe(7);
+ expect(MOCK_CALLING_STATUS_OPTIONS.every(validMockCallingStatus)).toBe(true);
+ expect(normalizeMockCallingStatus("1st attemp dnp")).toBe("1st attempt dnp");
+ expect(normalizeMockCallingStatus("3rd attemp dnp")).toBe("3rd attempt dnp");
+ expect(validMockCallingStatus("3rd attemp dnp")).toBe(true);
+ expect(validMockCallingStatus("unknown")).toBe(false);
+ expect(validMockCallingStatus("")).toBe(false);
+});

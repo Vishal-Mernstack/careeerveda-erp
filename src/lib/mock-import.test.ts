@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { prepareMockImport, decodeMockImport, mockImportBatches } from "./mock-import";
 import { SHEET9_HEADERS } from "./mock-sheet";
-const row=["1","Synthetic candidate","+91 9000000000","","Data Analytics","June","01/12/2026","","booked","Call, confirm","03/12/2026","10:30:00","","","Line 1\nLine 2 with \"quotes\"","",""];
+const row=["1","Synthetic candidate","+91 9000000000","","Data Analytics","June","01/12/2026","","booked","Call, confirm","03/12/2026","10:30:00","","","Line 1\nLine 2 with \"quotes\"","","",""];
 const csv=(rows:readonly (readonly string[])[],delimiter=",")=>rows.map(r=>r.map(v=>'"'+v.replace(/"/g,'""')+'"').join(delimiter)).join("\r\n");
 describe("Sheet9 import",()=>{
+ it("accepts legacy exports and preserves the new Email sent column",()=>{
+  expect(prepareMockImport(csv([SHEET9_HEADERS.slice(0,16),row.slice(0,16)])).rows).toEqual([row.slice(0,16)]);
+  expect(prepareMockImport(csv([SHEET9_HEADERS.slice(0,17),row.slice(0,17)])).rows).toEqual([row.slice(0,17)]);
+  const updated=[...row];updated[15]="Yes";updated[17]="Not yet";
+  expect(prepareMockImport(csv([SHEET9_HEADERS,updated])).rows).toEqual([updated]);
+ });
  it("reads UTF-8 BOM CSV, commas, escaped quotes, line breaks and blank fields",()=>{
   expect(prepareMockImport("\uFEFF"+csv([SHEET9_HEADERS,row])).rows).toEqual([row]);
  });

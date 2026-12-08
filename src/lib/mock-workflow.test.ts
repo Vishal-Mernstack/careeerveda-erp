@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { mergeMockAssignments, mockCandidateAccess, mockWorkflowError, type MockAssignment } from "./mock-workflow";
+import type { MockField } from "./mock-sheet";
+import { canEditMockField, mergeMockAssignments, mockCandidateAccess, mockWorkflowError, type MockAssignment } from "./mock-workflow";
 
 const eligible:Pick<MockAssignment,"userId"|"name"|"department">[]=[
  {userId:"hr1",name:"HR A",department:"HR"},
@@ -72,5 +73,41 @@ describe("individual candidate sharing",()=>{
   expect(mockCandidateAccess(actor,old,"none",true)).toBe("none");
   expect(mockCandidateAccess({...actor,id:"other"},old,"edit",true)).toBe("none");
   expect(mockCandidateAccess(actor,old,"none")).toBe("none");
+ });
+});
+
+describe("full individual candidate Editor access",()=>{
+ const fields:MockField[]=["name","phone","email","course","month","callingDate","message","callingStatus","callingRemark","date","timeSlot","status","cancellationReason","feedback","cvReceived","score","emailSent"];
+ const actors=[
+  {id:"hr1",role:"member",department:"HR"},
+  {id:"be1",role:"member",department:"Backend"},
+  {id:"other1",role:"member",department:"Operations"},
+ ];
+ for(const actor of actors){
+  const share:MockAssignment={userId:actor.id,name:"Test employee",department:actor.department,permission:"edit",assignedBy:"admin",assignedAt:time};
+  it("allows every candidate field for "+actor.department,()=>{
+   expect(fields.every(field=>canEditMockField(actor,[share],field))).toBe(true);
+   expect(mockWorkflowError(actor,[share],"Done","Pending",fields,"Awaiting interview")).toBeNull();
+   expect(mockWorkflowError(actor,[share],"Done","Cancelled",["status","cancellationReason"],"Candidate cancelled")).toBeNull();
+   expect(canEditMockField(actor,[share],"id")).toBe(false);
+  });
+  it("denies viewers and revoked grants for "+actor.department,()=>{
+   const viewer:MockAssignment={...share,permission:"view"};
+   expect(fields.every(field=>!canEditMockField(actor,[viewer],field))).toBe(true);
+   expect(fields.every(field=>!canEditMockField(actor,[],field))).toBe(true);
+   expect(mockCandidateAccess(actor,[viewer],"edit")).toBe("view");
+   expect(mockCandidateAccess(actor,[],"edit")).toBe("none");
+   expect(mockWorkflowError(actor,[viewer],"Done","Done",["email"],"")).not.toBeNull();
+   expect(mockWorkflowError(actor,[],"Done","Done",["score"],"")).not.toBeNull();
+  });
+  it("requires a valid status and pending/cancellation reason for "+actor.department,()=>{
+   expect(mockWorkflowError(actor,[share],"Done","Pending",["status","cancellationReason"],"")).not.toBeNull();
+   expect(mockWorkflowError(actor,[share],"Done","Invalid",["status"],"")).not.toBeNull();
+  });
+ }
+ it("keeps record IDs immutable even for admins",()=>{
+  const admin={id:"admin",role:"admin",department:null};
+  expect(canEditMockField(admin,[],"id")).toBe(false);
+  expect(mockWorkflowError(admin,[],"Done","Done",["id"],"")).not.toBeNull();
  });
 });
