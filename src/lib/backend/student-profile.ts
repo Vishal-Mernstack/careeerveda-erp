@@ -10,7 +10,21 @@ import { parseMockSheet, SHEET9_HEADERS } from "@/lib/mock-sheet";
 import { studentIdentityMatch, type StudentIdentity } from "@/lib/student-identity";
 
 type Match="verified"|"name-only";
-type MockDetail={key:string;name:string;phone:string;email:string;date:string;time:string;status:string;feedback:string;reason:string;interviewer:string;score:string;cvReceived:string;source:string;match:Match};
+type MockDetail={
+    key:string;
+    name:string;
+    phone:string;
+    email:string;
+    date:string;
+    time:string;
+    status:string;
+    feedback:string;
+    reason:string;
+    interviewer:string;
+    score:string;
+    cvReceived:string;
+    source:string;
+    match:Match};
 async function mockDetails(student:StudentIdentity):Promise<MockDetail[]>{
  const docs=await (await getCollection<{_id:string;cells:string[]}>("crm_mock_interviews")).find({},{projection:{cells:1}}).limit(5001).toArray();
  if(docs.length>5000)throw new AppError("Mock dataset exceeds lookup limit",400);
@@ -20,7 +34,6 @@ async function mockDetails(student:StudentIdentity):Promise<MockDetail[]>{
   return [{key:doc._id,name:r.name,phone:r.phone,email:r.email,date:r.date,time:r.timeSlot,status:r.status||r.interviewState,feedback:r.feedback,reason:r.cancellationReason,interviewer:r.interviewer,score:r.score,cvReceived:r.cvReceived,source:"MongoDB · Sheet9",match}];
  }));
 }
-
 
 export const getStudentProfile=createServerFn({method:"GET"}).middleware([requireAuth]).validator(z.object({id:z.string().min(1).max(200)})).handler(withSecurity(async ({context,data}:{context:{user?:SessionUser;userId?:string};data:{id:string}})=>{
  assertAdmin(await requireSessionProfile(context));

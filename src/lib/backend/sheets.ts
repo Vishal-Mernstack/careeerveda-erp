@@ -35,10 +35,7 @@ import { StudentSourceError } from "@/lib/student-source";
 import { assertAdmin, assertNavPermission } from "./guards";
 
 type SheetsContext = { user?: SessionUser; userId?: string };
-
-/** Tabs created by the sharing flows; only admins may append to them. */
 const SHARING_LOG_TABS = ["Candidate Shares", "Company Shares"];
-
 function assertWritableSheet(name: string | undefined, profile: SessionUser) {
   const value = name?.trim();
   if (!value) return;
@@ -47,14 +44,10 @@ function assertWritableSheet(name: string | undefined, profile: SessionUser) {
   }
 }
 
-// Google Sheets is a shared workspace: any active, signed-in user with the
-// "sheets" page permission may read it. Writes are gated per row by the
-// candidate/company sharing model (see candidate-sharing.ts).
 async function requireSheetsUser(context: SheetsContext) {
   return requireSessionProfile(context);
 }
 
-// Only tabs that actually exist in the spreadsheet may be referenced, so a
 // crafted sheet name can never reach the Google API.
 const resolveSheetName = sheetNameGuard(async () => {
   const { tabs } = await listSheetTabs();
@@ -414,6 +407,4 @@ export const createSheetTab = createServerFn({ method: "POST" })
       },
     ),
   );
-
-// Re-exported so callers that only import the guard keep a single source of truth.
 export { AppError };
