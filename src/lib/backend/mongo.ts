@@ -14,12 +14,30 @@ function uri() {
 // The MongoDB driver is Node-only. Server functions are also imported on the
 // client as stubs, so load the driver dynamically to keep it out of the browser
 // bundle (a static import makes the page crash during hydration).
+/**
+ * Connection options shared by every runtime. The driver rejects
+ * `tlsInsecure` when it is combined with `tlsAllowInvalidCertificates` /
+ * `tlsAllowInvalidHostnames` (even when all are `false`), so strict TLS is
+ * expressed with the two allow-invalid flags only.
+ */
+export function mongoClientOptions(production: boolean) {
+  return {
+    maxPoolSize: 10,
+    minPoolSize: 0,
+    maxIdleTimeMS: 60000,
+    serverSelectionTimeoutMS: 10000,
+    ...(production
+      ? { tls: true, tlsAllowInvalidCertificates: false, tlsAllowInvalidHostnames: false }
+      : {}),
+  };
+}
+
 export async function getMongoClient() {
   if (!globalThis.__mongoClientPromise) {
     const pending = (async () => {
       const { MongoClient: Client } = await import("mongodb");
       const production=process.env["NODE_ENV"]==="production"||process.env["VERCEL"]==="1"||process.env["RENDER"]==="true";
-      const client = new Client(uri(), { maxPoolSize: 10, minPoolSize: 0, maxIdleTimeMS: 60000, serverSelectionTimeoutMS: 10000, ...(production?{tls:true,tlsAllowInvalidCertificates:false,tlsAllowInvalidHostnames:false,tlsInsecure:false}:{}) });
+      const client = new Client(uri(), mongoClientOptions(production));
       try { return await client.connect(); }
       catch (error) { await client.close().catch(() => {}); throw error; }
     })();
