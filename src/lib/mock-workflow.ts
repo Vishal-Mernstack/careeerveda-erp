@@ -8,15 +8,16 @@ const statusKey=(value:string)=>value.trim().toLowerCase();
 const cancelled=(value:string)=>["cancelled","canceled"].includes(statusKey(value));
 /** The browser and server use the same field policy; row access is checked separately. */
 export function canEditMockField(actor:Actor,assignments:MockAssignment[],field:MockField):boolean {
+ if(field==="id")return false;
  if(actor.role==="admin")return true;
  const own=assignments.find(a=>a.userId===actor.id&&a.department===actor.department);
- if(!own)return false;
- if(["name","email","phone","course","month","id"].includes(field))return false;
- // An explicit per-candidate Editor share grants every workflow activity on that
- // record, regardless of the recipient's department.
+ if(!own||own.permission==="view")return false;
+ // Explicit row editors can update identity and workflow fields, regardless of department.
  if(own.permission==="edit")return true;
+ // Legacy assignments retain the original department-specific restrictions.
+ if(["name","email","phone","course","month"].includes(field))return false;
  if(actor.department!=="HR"&&actor.department!=="Backend")return false;
- if(["callingDate","message","callingStatus","callingRemark","whatsappStatus"].includes(field))return actor.department==="Backend";
+ if(["callingDate","message","callingStatus","callingRemark","whatsappStatus","emailSent"].includes(field))return actor.department==="Backend";
  if(["date","timeSlot"].includes(field))return true;
  if(field==="status"||field==="cancellationReason")return true;
  return actor.department==="HR"&&["feedback","cvReceived","score"].includes(field);
@@ -28,13 +29,13 @@ export function maskMockCells(actor:Actor,cells:string[],assignments:MockAssignm
  const result=[...cells];
  if(actor.role==="admin")return result;
  if(assignments.some(a=>a.userId===actor.id&&a.department===actor.department&&a.permission))return result;
- if(actor.department!=="Backend")for(const index of [6,7,8,9])result[index]="";
+ if(actor.department!=="Backend")for(const index of [6,7,8,9,17])if(index<result.length)result[index]="";
  if(actor.department!=="HR")for(const index of [14,15,16])result[index]="";
  return result;
 }
 export function mockWorkflowError(actor:Actor,assignments:MockAssignment[],beforeStatus:string,afterStatus:string,changes:MockField[],reason:string):string|null{
+  if(changes.some(field=>!canEditMockField(actor,assignments,field)))return "You do not have permission to edit this field.";
   if(actor.role==="admin")return null;
-  if(changes.some(field=>!canEditMockField(actor,assignments,field)))return "This field is not editable by your department.";
   const protectedFields=changes.filter(field=>["status","cancellationReason","feedback","cvReceived"].includes(field));
   if(!protectedFields.length)return null;
   const assigned=assignments.find(a=>a.userId===actor.id&&a.department===actor.department);

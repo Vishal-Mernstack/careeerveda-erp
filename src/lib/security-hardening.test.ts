@@ -15,7 +15,7 @@ describe("privacy and field authorization",()=>{
   expect(mockCandidateAccess(hr,[{...grants[0]!,permission:"view"}],"edit")).toBe("view");
   expect(mockCandidateAccess({...hr,active:false},grants,"edit")).toBe("none");
  });
- it("keeps identity fields admin-only and separates legacy department edits",()=>{
+ it("keeps identity fields admin-only for legacy assignments and separates department edits",()=>{
   expect(canEditMockField(hr,legacy,"email")).toBe(false);
   expect(canEditMockField(backend,legacy,"name")).toBe(false);
   expect(canEditMockField(admin,legacy,"email")).toBe(true);
@@ -28,7 +28,7 @@ describe("privacy and field authorization",()=>{
   expect(mockWorkflowError(hr,legacy,"Scheduled","Scheduled",["callingRemark"],"")).not.toBeNull();
   expect(mockWorkflowError(backend,legacy,"Scheduled","Scheduled",["email"],"")).not.toBeNull();
  });
- it("lets an explicit per-candidate Editor perform every workflow activity",()=>{
+ it("lets an explicit per-candidate Editor edit identity and perform every workflow activity",()=>{
   const shared:MockAssignment[]=[{userId:"be1",name:"Backend",department:"Backend",permission:"edit",assignedBy:"a1",assignedAt:"2026-01-01"}];
   const row=Array.from({length:17},(_,i)=>"field"+i);
   expect(canEditMockField(backend,shared,"callingRemark")).toBe(true);
@@ -39,11 +39,11 @@ describe("privacy and field authorization",()=>{
   expect(canEditMockField(backend,shared,"cancellationReason")).toBe(true);
   expect(canEditMockField(backend,shared,"date")).toBe(true);
   expect(canEditMockField(backend,shared,"timeSlot")).toBe(true);
-  expect(canEditMockField(backend,shared,"name")).toBe(false);
+  expect(canEditMockField(backend,shared,"name")).toBe(true);
   expect(canEditMockField(backend,[{...shared[0]!,permission:"view"}],"score")).toBe(false);
   expect(maskMockCells(backend,row,shared)).toEqual(row);
-  expect(mockWorkflowError(backend,shared,"Scheduled","Completed",["status"],"")).toBeNull();
-  expect(mockWorkflowError(backend,{...shared[0]!,permission:"view"},"Scheduled","Completed",["status"],"")).not.toBeNull();
+  expect(mockWorkflowError(backend,shared,"Scheduled","Done",["status"],"")).toBeNull();
+  expect(mockWorkflowError(backend,[{...shared[0]!,permission:"view"}],"Scheduled","Done",["status"],"")).not.toBeNull();
   expect(mockWorkflowError(backend,shared,"Scheduled","Pending",["status","cancellationReason"],"")).not.toBeNull();
  }); it("masks department fields before serializing and never mutates storage",()=>{
   const row=Array.from({length:17},(_,i)=>"field"+i);

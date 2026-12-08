@@ -6,7 +6,7 @@ import { mockSheetAccess } from "./mock-access";
 import { requireSameOrigin, withSecurity, AppError } from "./security";
 import { getCollection, parseObjectId } from "./mongo";
 import { logActivity } from "./activity";
-import { parseMockSheet, SHEET9_HEADERS, resolveMockColumn, summarizeMockRecords, isMissingMockValue, type MockField } from "@/lib/mock-sheet";
+import { parseMockSheet, SHEET9_HEADERS, resolveMockColumn, summarizeMockRecords, isMissingMockValue, padMockCells, isMockTrackingField, validMockTrackingUpdate, validMockCallingStatus, normalizeMockCallingStatus, type MockField } from "@/lib/mock-sheet";
 import { mergeMockAssignments, mockCandidateAccess, mockWorkflowError, maskMockCells, canEditMockField, type MockAssignment } from "@/lib/mock-workflow";
 import { readMongoStudentContacts } from "./students-mongo";
 import { buildStudentContactIndex, findStudentEmail, type StudentContactIndex } from "@/lib/student-contact-lookup";
@@ -16,12 +16,11 @@ type Doc={_id:string;serial:string;cells:string[];version:number;updatedAt:Date;
 const collection=()=>getCollection<Doc>("crm_mock_interviews");
 const headers=[...SHEET9_HEADERS];
 const dataset="Sheet9";
-export const importMongoMockRows=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(z.object({rows:z.array(z.array(z.string().max(2000)).min(16).max(17)).min(1).max(100)})).handler(withSecurity(async ({context,data}:{context:Context;data:{rows:string[][]}})=>{
+export const importMongoMockRows=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(z.object({rows:z.array(z.array(z.string().max(2000)).min(16).max(18)).min(1).max(100)})).handler(withSecurity(async ({context,data}:{context:Context;data:{rows:string[][]}})=>{
  const profile=await requireSessionProfile(context);assertAdmin(profile);
  const seen=new Set<string>();
  const docs=data.rows.map((input,index)=>{
-  const cells=input.map(v=>v.trim());
-  if(cells.length===16)cells.push("");
+  const cells=padMockCells(input.map(v=>v.trim()));
   try{validateMockImportRow(cells,index+1);}catch(error){throw new AppError(error instanceof Error?error.message:"Invalid candidate row",400);}
   const serial=cells[0]!;
   if(seen.has(serial))throw new AppError("Duplicate serial number in import batch: "+serial,400);
@@ -65,7 +64,7 @@ function serializeRows(docs:Doc[],profile:SessionUser,sheetAccess:"admin"|"edit"
    const access=mockCandidateAccess(profile,doc.assignments??[],sheetAccess,sharedOnly);
    if(access==="none")return [];
    const assignments:MockAssignment[]=(doc.assignments??[]).filter(a=>profile.role==="admin"||a.userId===profile.id&&a.department===profile.department);
-   const visibleCells=maskMockCells(profile,doc.cells,assignments);
+   const visibleCells=maskMockCells(profile,padMockCells(doc.cells),assignments);
    return parseMockSheet(dataset,[headers,visibleCells]).records.map(record=>({...record,editableFields:record.editableFields.filter(field=>canEditMockField(profile,assignments,field)),recordId:doc._id,version:doc.version,rowNumber:Number(doc.serial)+1,sourceVersion:"",assignments,recordAccess:access}));
  });
  return {access:sheetAccess,records,summary:summarizeMockRecords(records),generatedAt:new Date().toISOString()};
@@ -100,11 +99,13 @@ async function getEditableCandidate(profile:SessionUser,recordId:string,version:
 }
 export const updateMongoMockField=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(z.object({recordId:z.string().regex(/^Sheet9:[1-9][0-9]{0,8}$/),version:z.number().int().positive(),field:z.string().max(40),value:z.string().max(2000)})).handler(withSecurity(async ({context,data}:{context:Context;data:{recordId:string;version:number;field:string;value:string}})=>{
  const profile=await requireSessionProfile(context);
- if(!Object.prototype.hasOwnProperty.call({name:1,phone:1,email:1,course:1,month:1,callingDate:1,message:1,callingStatus:1,callingRemark:1,date:1,timeSlot:1,status:1,cancellationReason:1,feedback:1,cvReceived:1,score:1},data.field))throw new AppError("Field is not editable",400);
+ if(!Object.prototype.hasOwnProperty.call({name:1,phone:1,email:1,course:1,month:1,callingDate:1,message:1,callingStatus:1,callingRemark:1,date:1,timeSlot:1,status:1,cancellationReason:1,feedback:1,cvReceived:1,score:1,emailSent:1},data.field))throw new AppError("Field is not editable",400);
  const column=resolveMockColumn(headers,data.field as MockField);
  if(column<1)throw new AppError("Field is not editable",400);
  const {col,doc}=await getEditableCandidate(profile,data.recordId,data.version);
- const cells=[...doc.cells];cells[column]=/^(na|n\/a)$/i.test(data.value.trim())?"":data.value.trim();
+ if(isMockTrackingField(data.field)&&!validMockTrackingUpdate(data.value))throw new AppError("Select Yes or Not yet",400);
+ if(data.field==="callingStatus"&&!validMockCallingStatus(data.value))throw new AppError("Select a valid calling status",400);
+ const cells=padMockCells(doc.cells);cells[column]=data.field==="callingStatus"?normalizeMockCallingStatus(data.value):/^(na|n\/a)$/i.test(data.value.trim())?"":data.value.trim();
 
  const workflowError=mockWorkflowError(profile,doc.assignments??[],doc.cells[12]??"",cells[12]??"",[data.field as MockField],cells[13]??"");
  if(workflowError)throw new AppError(workflowError,403);
@@ -115,21 +116,23 @@ export const updateMongoMockField=createServerFn({method:"POST"}).middleware([re
  return {ok:true};
 }));
 
-const editableFields=["name","phone","email","course","month","callingDate","message","callingStatus","callingRemark","date","timeSlot","status","cancellationReason","feedback","cvReceived","score"] as const;
+const editableFields=["name","phone","email","course","month","callingDate","message","callingStatus","callingRemark","date","timeSlot","status","cancellationReason","feedback","cvReceived","score","emailSent"] as const;
 export const updateMongoMockRecord=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(z.object({
  recordId:z.string().regex(/^Sheet9:[1-9][0-9]{0,8}$/),version:z.number().int().positive(),
- changes:z.array(z.object({field:z.enum(editableFields),value:z.string().max(2000)})).min(1).max(16)
+ changes:z.array(z.object({field:z.enum(editableFields),value:z.string().max(2000)})).min(1).max(17)
 })).handler(withSecurity(async ({context,data}:{context:Context;data:{recordId:string;version:number;changes:{field:typeof editableFields[number];value:string}[]}})=>{
  const profile=await requireSessionProfile(context);
  const {col,doc}=await getEditableCandidate(profile,data.recordId,data.version);
- const cells=[...doc.cells];
+ const cells=padMockCells(doc.cells);
  const seen=new Set<string>();
  for(const change of data.changes){
    if(seen.has(change.field))throw new AppError("Duplicate field",400);
    seen.add(change.field);
+   if(isMockTrackingField(change.field)&&!validMockTrackingUpdate(change.value))throw new AppError("Select Yes or Not yet",400);
+   if(change.field==="callingStatus"&&!validMockCallingStatus(change.value))throw new AppError("Select a valid calling status",400);
    const index=resolveMockColumn(headers,change.field);
    if(index<1)throw new AppError("Invalid editable column",400);
-   cells[index]=/^(na|n\/a)$/i.test(change.value.trim())?"":change.value.trim();
+   cells[index]=change.field==="callingStatus"?normalizeMockCallingStatus(change.value):/^(na|n\/a)$/i.test(change.value.trim())?"":change.value.trim();
  }
 
  const workflowError=mockWorkflowError(profile,doc.assignments??[],doc.cells[12]??"",cells[12]??"",[...seen] as MockField[],cells[13]??"");

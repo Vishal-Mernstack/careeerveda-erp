@@ -19,6 +19,7 @@ const fields = {
   status: ["mock status","mock interview status","hr mock interview status","hr mock status","interview status","status","result","mock interview","hr mock interview","mock round status","interview completion status"],
   cancellationReason: ["pending/cancellation reason","cancellation reason","pending reason"],
   cvReceived: ["cv received","resume received"],
+  emailSent: ["email sent","email send","email status","mail sent"],
   id: ["mock interview id","interview id"],
 } as const;
 export type MockField = keyof typeof fields;
@@ -64,8 +65,31 @@ function stateOf(status:string, calling:string, date:string) {
   if(c==="booked"&&date) return "Booked (completion unknown)";
   return "Not recorded";
 }
-// The canonical workbook has a serial number followed by 15 editable fields.
-export const SHEET9_HEADERS = ["S.No","Name","Phn no","Email id","Course","Month","Calling date","Message","Calling status","Calling remark","Booked Date","Time slot","Interview status","Pending/cancellation reason","Feedback","CV received","Rating"] as const;
+// Append new fields at the end to preserve the indices of existing MongoDB records.
+export const SHEET9_HEADERS = ["S.No","Name","Phn no","Email id","Course","Month","Calling date","Message","Calling status","Calling remark","Booked Date","Time slot","Interview status","Pending/cancellation reason","Feedback","CV received","Rating","Email sent"] as const;
+export const MOCK_CALLING_STATUS_OPTIONS=["booked","1st attempt dnp","2nd attempt dnp","3rd attempt dnp","not interested","pending","closed"] as const;
+export function normalizeMockCallingStatus(value:string):string {
+  return normalizeSheetText(value).replace(/\battemp\b/g,"attempt");
+}
+export function validMockCallingStatus(value:string):boolean {
+  return MOCK_CALLING_STATUS_OPTIONS.some(option=>option===normalizeMockCallingStatus(value));
+}
+export const MOCK_TRACKING_OPTIONS=["Yes","Not yet"] as const;
+export function normalizeMockTrackingStatus(value:string):string {
+  const key=value.trim().toLowerCase();
+  if(key==="yes")return "Yes";
+  if(key==="not yet"||key==="no")return "Not yet";
+  return value.trim();
+}
+export function isMockTrackingField(field:string):field is "emailSent"|"cvReceived" {
+  return field==="emailSent"||field==="cvReceived";
+}
+export function validMockTrackingUpdate(value:string):boolean {
+  return MOCK_TRACKING_OPTIONS.some(option=>option===value.trim());
+}
+export function padMockCells(cells:string[]):string[] {
+  return Array.from({length:SHEET9_HEADERS.length},(_,index)=>cells[index]??"");
+}
 function mockHeaderKey(value:string) {
   return headerKey(String(value??"").replace(/&(?:nbsp|#160|#x20|#32);/gi," "));
 }
@@ -126,8 +150,10 @@ export function parseMockSheet(sheetName:string, rows:string[][]) {
     else if(normalizePhone(record.phone).length<10||normalizePhone(record.phone).length>15) issues.push("Check phone");
     record.month=normalizeIntakeMonth(record.month);
     record.course=({"business analytics":"Business Analytics","data analytics":"Data Analytics","product management":"Product Management","gen ai":"Gen AI"} as Record<string,string>)[normalizeSheetText(record.course)]??record.course;
-    record.callingStatus=normalizeSheetText(record.callingStatus).replace(/\battemp\b/g,"attempt");
+    record.callingStatus=normalizeMockCallingStatus(record.callingStatus);
     record.whatsappStatus=normalizeSheetText(record.whatsappStatus);
+    record.cvReceived=normalizeMockTrackingStatus(record.cvReceived);
+    record.emailSent=normalizeMockTrackingStatus(record.emailSent);
     record.date=normalizeInterviewDate(record.date);
     record.callingDate=normalizeInterviewDate(record.callingDate);
     record.message=normalizeInterviewDate(record.message);
