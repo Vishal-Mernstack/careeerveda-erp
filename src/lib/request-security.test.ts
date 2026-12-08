@@ -19,6 +19,17 @@ describe("server security controls",()=>{
   expect(()=>assertSameOrigin(new Request("https://crm.example.test",{method:"POST",headers:{origin:"https://different.example.test"}}))).toThrow(AppError);
   expect(()=>assertSameOrigin(new Request("https://crm.example.test",{method:"POST",headers:{origin:"https://crm.example.test"}}))).not.toThrow();
  });
+ it("trusts the Vercel deployment, production and branch hostnames but still rejects forged hosts",()=>{
+   vi.stubEnv("NODE_ENV","production");vi.stubEnv("VERCEL","1");
+   vi.stubEnv("APP_BASE_URL","https://canonical.example.test");
+   vi.stubEnv("VERCEL_URL","careeerveda-7leg8r3ib-hackathonvishal-8955.vercel.app");
+   vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL","careeerveda-erp.vercel.app");
+   vi.stubEnv("VERCEL_BRANCH_URL","careeerveda-erp-git-main-hackathonvishal-8955.vercel.app");
+   for(const host of ["careeerveda-erp.vercel.app","careeerveda-7leg8r3ib-hackathonvishal-8955.vercel.app","careeerveda-erp-git-main-hackathonvishal-8955.vercel.app"]){
+     expect(()=>assertSameOrigin(new Request(`https://${host}`,{method:"POST",headers:{origin:`https://${host}`}}))).not.toThrow();
+   }
+   expect(()=>assertSameOrigin(new Request("https://forged.example.test",{method:"POST",headers:{origin:"https://forged.example.test"}}))).toThrow(AppError);
+ });
  it("checks actual request body size when Content-Length is absent",async()=>{
   const request=new Request("https://crm.example.test",{method:"POST",body:"x".repeat(262145)});
   await expect(assertActualBodySize(request)).rejects.toMatchObject({status:413});

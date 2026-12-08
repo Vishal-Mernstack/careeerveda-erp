@@ -17,12 +17,19 @@ type Doc={_id:string;serial:string;sourceSerial?:string;cells:string[];version:n
 const collection=()=>getCollection<Doc>("crm_mock_interviews");
 const headers=[...SHEET9_HEADERS];
 const dataset="Sheet9";
-export const importMongoMockRows=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(z.object({rows:z.array(z.array(z.string().max(2000)).min(16).max(18)).min(1).max(100)})).handler(withSecurity(async ({context,data}:{context:Context;data:{rows:string[][]}})=>{
+export const importMongoMockRows=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(z.object({
+ rows:z.array(z.array(z.string().max(2000)).min(16).max(18)).min(1).max(100),
+ updateExisting:z.boolean().optional().default(false)
+})).handler(withSecurity(async ({context,data}:{context:Context;data:{rows:string[][];updateExisting?:boolean}})=>{
  const profile=await requireSessionProfile(context);assertAdmin(profile);
  const seen=new Set<string>();
  for(const [index,input] of data.rows.entries()){
   const cells=padMockCells(input.map(v=>v.trim()));
-  try{validateMockImportRow(cells,index+1);}catch(error){throw new AppError(error instanceof Error?error.message:"Invalid candidate row",400);}
+  if(isMissingMockValue(cells[0]??""))cells[0]="";
+  return cells;
+ });
+ const seen=new Set<string>();
+ for(const cells of rows){
   const serial=cells[0]!;
   if(!isMissingMockValue(serial)){if(seen.has(serial))throw new AppError("Duplicate serial number in import batch: "+serial,400);seen.add(serial);}
  }

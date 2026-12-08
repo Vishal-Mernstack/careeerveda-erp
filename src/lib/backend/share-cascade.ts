@@ -10,11 +10,6 @@ import { getCollection, newObjectId } from "./mongo";
 
 type RecipientType = "department" | "user";
 
-/**
- * Candidate share documents, including shares created automatically when a
- * company is shared. `sourceCompanyKeys` records those company shares so that
- * revoking the company does not remove a share granted independently.
- */
 export type CandidateShareDoc = {
   _id: ObjectId;
   candidateId: string;
@@ -47,7 +42,6 @@ function sheetTag(name: string): string {
   return tag || "SHEET";
 }
 
-/** Rows without a Candidate ID are identified by their tab and row number. */
 export function candidateShareKeyFor(
   candidate: { candidateId: string; rowNumber: number },
   sheetName: string,
@@ -109,12 +103,6 @@ export type CompanyShareCascadeInput = {
   grantedByName: string;
   candidateSheetName?: string | undefined;
 };
-
-/**
- * Share every candidate who applied to this company with the same recipient.
- * Existing direct candidate shares are left untouched so granting a company
- * never silently upgrades or downgrades a separately granted permission.
- */
 export async function shareCandidatesForCompany(
   input: CompanyShareCascadeInput,
 ): Promise<{ candidatesShared: number; candidateNames: string[] }> {
@@ -166,9 +154,6 @@ export async function shareCandidatesForCompany(
             active: true,
           })
         : null);
-
-    // A share granted directly on the candidate stays under the admin's
-    // original settings; it does not become tied to this company.
     if (existing && existing.direct !== false && !existing.sourceCompanyKeys?.length) continue;
 
     const sourceCompanyKeys = Array.from(
@@ -190,7 +175,6 @@ export async function shareCandidatesForCompany(
           recipientLabel: input.recipientLabel,
           canEdit,
           active: true,
-          // Explicitly marks this permission as originating from a company.
           direct: false,
           sourceCompanyKeys,
           grantedBy: input.grantedBy,
@@ -235,7 +219,6 @@ export async function shareCandidatesForCompany(
     candidatesShared += 1;
     candidateNames.push(candidate.name);
   }
-
   if (candidatesShared > 0) {
     await logActivity({
       actorId: input.grantedBy,
@@ -249,18 +232,14 @@ export async function shareCandidatesForCompany(
       },
     });
   }
-
   return { candidatesShared, candidateNames };
 }
-
 export type CompanyShareRevokeInput = {
   companyKey: string;
   recipientType: RecipientType;
   recipientValue: string;
   grantedByName: string;
 };
-
-/** Undo only the candidate permissions granted by this company share. */
 export async function revokeCandidatesForCompany(
   input: CompanyShareRevokeInput,
 ): Promise<{ candidatesRevoked: number }> {

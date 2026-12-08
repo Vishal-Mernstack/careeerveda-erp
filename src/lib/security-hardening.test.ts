@@ -45,7 +45,8 @@ describe("privacy and field authorization",()=>{
   expect(mockWorkflowError(backend,shared,"Scheduled","Done",["status"],"")).toBeNull();
   expect(mockWorkflowError(backend,[{...shared[0]!,permission:"view"}],"Scheduled","Done",["status"],"")).not.toBeNull();
   expect(mockWorkflowError(backend,shared,"Scheduled","Pending",["status","cancellationReason"],"")).not.toBeNull();
- }); it("masks department fields before serializing and never mutates storage",()=>{
+ });
+ it("masks department fields before serializing and never mutates storage",()=>{
   const row=Array.from({length:17},(_,i)=>"field"+i);
   expect(maskMockCells(hr,row)[9]).toBe("");
   expect(maskMockCells(hr,row)[14]).toBe("field14");

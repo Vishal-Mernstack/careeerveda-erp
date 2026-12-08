@@ -82,6 +82,7 @@ export function prepareMockImport(input:string):ImportPreview{
     const allowed=new Set(indices);
     if(row.some((v,j)=>!allowed.has(j)&&v.trim()))throw new Error("Row "+(i+1)+": unexpected populated column outside the Sheet9 fields.");
     const cells=indices.map(j=>clean(row[j]??""));
+    if(isMissingMockValue(cells[0]??""))cells[0]="";
     validateMockImportRow(cells,i+1);
     const serial=cells[0]!;
     if(isMissingMockValue(serial))cells[0]="";

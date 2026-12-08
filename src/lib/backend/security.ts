@@ -105,9 +105,16 @@ export function assertSameOrigin(request: Request) {
   if (!origin) return; // Framework CSRF still protects browser server-function calls.
   const expected = new URL(request.url).origin;
   const allowed = new Set<string>(isProduction()?[]:[expected]);
+  // Vercel sets several trusted hostnames itself (the client cannot forge them).
+  // VERCEL_URL is the immutable per-deployment host, while
+  // VERCEL_PROJECT_PRODUCTION_URL / VERCEL_BRANCH_URL are the stable aliases users
+  // actually open. Without them, a perfectly same-origin POST to the production
+  // alias is rejected in production unless APP_BASE_URL happens to point at it.
   if(isProduction()&&process.env["VERCEL"]==="1"){
-    const host=process.env["VERCEL_URL"];
-    if(host&&/^[a-z0-9.-]+\.vercel\.app$/i.test(host))allowed.add("https://"+host);
+    for(const name of ["VERCEL_URL","VERCEL_PROJECT_PRODUCTION_URL","VERCEL_BRANCH_URL"]){
+      const host=process.env[name]?.trim();
+      if(host&&/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host))allowed.add("https://"+host);
+    }
   }
   const base = process.env["APP_BASE_URL"];
   if (base) {

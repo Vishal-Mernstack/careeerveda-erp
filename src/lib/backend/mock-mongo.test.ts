@@ -408,6 +408,32 @@ describe("mock candidate imports and sharing handlers", () => {
     expect(db.updateOne).not.toHaveBeenCalled();
   });
 
+  it("assigns the next free serial when the sheet has no S.No", async () => {
+    const missingSerial = cells();
+    missingSerial[0] = "NA";
+    await expect(
+      call(importMongoMockRows, admin, { rows: [missingSerial] }),
+    ).resolves.toEqual({ inserted: 1, existing: 0, updated: 0 });
+    const update = db.bulkWrite.mock.calls[0]?.[0][0].updateOne;
+    expect(update.filter).toEqual({ _id: "Sheet9:1" });
+    expect(update.update.$setOnInsert.serial).toBe("1");
+    expect(update.update.$setOnInsert.cells[0]).toBe("1");
+  });
+
+  it("updates existing records only when explicitly requested and preserves assignments", async () => {
+    db.bulkWrite.mockResolvedValue({ upsertedCount: 0, matchedCount: 1 });
+    await expect(
+      call(importMongoMockRows, admin, { rows: [cells()], updateExisting: true }),
+    ).resolves.toEqual({ inserted: 0, existing: 0, updated: 1 });
+    const update = db.bulkWrite.mock.calls[0]?.[0][0].updateOne;
+    expect(update.filter).toEqual({ _id: "Sheet9:8" });
+    expect(update.upsert).toBeUndefined();
+    expect(update.update.$set.cells).toHaveLength(18);
+    expect(update.update.$set.serial).toBe("8");
+    expect(update.update.$inc).toEqual({ version: 1 });
+    expect(update.update.$set.assignments).toBeUndefined();
+  });
+
   it("rejects duplicate serials and non-admin imports", async () => {
     await expect(
       call(importMongoMockRows, admin, { rows: [cells(), cells()] }),
