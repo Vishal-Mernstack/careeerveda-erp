@@ -32,8 +32,8 @@ export function readDelimited(text:string,delimiter:string):string[][]{
 function mapping(row:string[]){
   const serial=row.map((v,i)=>serialKeys.has(key(v))?i:-1).filter(i=>i>=0);
   const recognized=detectMockColumns(row);
-  if(serial.length!==1||requiredColumns.some(field=>recognized[field]===undefined))return null;
-  const indices=[serial[0]!,...columns.map(field=>recognized[field]??-1)];
+  if(serial.length>1||requiredColumns.some(field=>recognized[field]===undefined))return null;
+  const indices=[serial[0]??-1,...columns.map(field=>recognized[field]??-1)];
   const used=indices.filter(index=>index>=0);
   if(new Set(used).size!==used.length)return null;
   // Drop trailing optional columns absent from older exports.
@@ -43,7 +43,8 @@ function mapping(row:string[]){
 export function validateMockImportRow(cells:string[],rowNumber:number){
   const label="Row "+rowNumber+": ";
   if(cells.length<16||cells.length>SHEET9_HEADERS.length)throw new Error(label+"expected 16 to 18 fields.");
-  if(!/^[1-9][0-9]{0,8}$/.test(cells[0]??""))throw new Error(label+"S.No must be a unique positive whole number (1–999999999).");
+  const serial=(cells[0]??"").trim();
+  if(serial&&!isMissingMockValue(serial)&&!/^[1-9][0-9]{0,8}$/.test(serial))throw new Error(label+"S.No must be a positive whole number (1–999999999). Leave it blank or NA to assign the next free number.");
   if(cells.slice(1,4).every(isMissingMockValue))throw new Error(label+"enter at least one name, phone or email.");
   const long=cells.findIndex(v=>v.length>2000);
   if(long>=0)throw new Error(label+SHEET9_HEADERS[long]+" exceeds 2,000 characters.");
@@ -82,10 +83,12 @@ export function prepareMockImport(input:string):ImportPreview{
     const allowed=new Set(indices);
     if(row.some((v,j)=>!allowed.has(j)&&v.trim()))throw new Error("Row "+(i+1)+": unexpected populated column outside the Sheet9 fields.");
     const cells=indices.map(j=>clean(row[j]??""));
+    if(isMissingMockValue(cells[0]??""))cells[0]="";
     validateMockImportRow(cells,i+1);
     const serial=cells[0]!,fingerprint=JSON.stringify(cells);
-    if(seen.has(serial)){if(seen.get(serial)!==fingerprint)throw new Error("Row "+(i+1)+": conflicting duplicate S.No "+serial+". Resolve it before importing.");duplicates++;continue;}
-    seen.set(serial,fingerprint);rows.push(cells);
+    const seenKey=serial||"auto:"+fingerprint;
+    if(seen.has(seenKey)){if(seen.get(seenKey)!==fingerprint)throw new Error("Row "+(i+1)+": conflicting duplicate S.No "+serial+". Resolve it before importing.");duplicates++;continue;}
+    seen.set(seenKey,fingerprint);rows.push(cells);
     if(rows.length>5000)throw new Error("Import at most 5,000 unique records per file.");
   }
   if(!rows.length)throw new Error("The file contains headers but no candidate records.");

@@ -26,6 +26,20 @@ describe("Sheet9 import",()=>{
   expect(()=>prepareMockImport(csv([SHEET9_HEADERS,row.map((v,i)=>i>=1&&i<=3?"NA":v)]))).toThrow(/name, phone or email/);
   expect(()=>prepareMockImport(csv([SHEET9_HEADERS,[...row,"unexpected"]]))).toThrow(/unexpected populated/);
  });
+ it("accepts a missing or NA serial so the server can assign the next free number",()=>{
+  const na=row.map((v,i)=>i===0?"NA":v);
+  const blank=row.map((v,i)=>i===0?"":v);
+  expect(prepareMockImport(csv([SHEET9_HEADERS,na])).rows[0]?.[0]).toBe("");
+  expect(prepareMockImport(csv([SHEET9_HEADERS,blank])).rows[0]?.[0]).toBe("");
+  expect(()=>prepareMockImport(csv([SHEET9_HEADERS,row.map((v,i)=>i===0?"zero":v)]))).toThrow(/S.No/);
+ });
+ it("accepts sheets with no S.No column and leaves the serial for the server",()=>{
+  const preview=prepareMockImport(csv([SHEET9_HEADERS.slice(1),row.slice(1)]));
+  expect(preview.rows).toHaveLength(1);
+  expect(preview.rows[0]?.[0]).toBe("");
+  expect(preview.rows[0]).toHaveLength(SHEET9_HEADERS.length);
+  expect(preview.rows[0]?.[1]).toBe(row[1]);
+ });
  it("supports trailing empty cells and Unicode decoding",()=>{
   expect(prepareMockImport(csv([SHEET9_HEADERS,row.slice(0,-1)])).rows).toEqual([row]);
   expect(decodeMockImport(new TextEncoder().encode("Name,नाम"))).toBe("Name,नाम");

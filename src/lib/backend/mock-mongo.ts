@@ -16,22 +16,59 @@ type Doc={_id:string;serial:string;cells:string[];version:number;updatedAt:Date;
 const collection=()=>getCollection<Doc>("crm_mock_interviews");
 const headers=[...SHEET9_HEADERS];
 const dataset="Sheet9";
-export const importMongoMockRows=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(z.object({rows:z.array(z.array(z.string().max(2000)).min(16).max(18)).min(1).max(100)})).handler(withSecurity(async ({context,data}:{context:Context;data:{rows:string[][]}})=>{
+export const importMongoMockRows=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(z.object({
+ rows:z.array(z.array(z.string().max(2000)).min(16).max(18)).min(1).max(100),
+ updateExisting:z.boolean().optional().default(false)
+})).handler(withSecurity(async ({context,data}:{context:Context;data:{rows:string[][];updateExisting?:boolean}})=>{
  const profile=await requireSessionProfile(context);assertAdmin(profile);
- const seen=new Set<string>();
- const docs=data.rows.map((input,index)=>{
+ const col=await collection();
+ const existingDocs=await col.find({},{projection:{serial:1}}).toArray();
+ const existingIds=new Set(existingDocs.map(doc=>String(doc._id)));
+ const usedSerials=new Set<string>();
+ for(const doc of existingDocs){
+  const stored=String(doc.serial??"");
+  const fromId=doc._id.startsWith(dataset+":")?doc._id.slice(dataset.length+1):"";
+  if(/^[1-9][0-9]{0,8}$/.test(stored))usedSerials.add(stored);
+  if(/^[1-9][0-9]{0,8}$/.test(fromId))usedSerials.add(fromId);
+ }
+ const rows=data.rows.map(input=>{
   const cells=padMockCells(input.map(v=>v.trim()));
+  if(isMissingMockValue(cells[0]??""))cells[0]="";
+  return cells;
+ });
+ const seen=new Set<string>();
+ for(const cells of rows){
+  const serial=cells[0]!;
+  if(!serial)continue;
+  if(seen.has(serial))throw new AppError("Duplicate serial number in import batch: "+serial,400);
+  seen.add(serial);usedSerials.add(serial);
+ }
+ let nextSerial=1;
+ const nextFreeSerial=()=>{
+  while(usedSerials.has(String(nextSerial)))nextSerial++;
+  const serial=String(nextSerial);
+  usedSerials.add(serial);nextSerial++;
+  return serial;
+ };
+ const updateExisting=data.updateExisting===true;
+ const docs=rows.map((cells,index)=>{
+  if(!cells[0])cells[0]=nextFreeSerial();
   try{validateMockImportRow(cells,index+1);}catch(error){throw new AppError(error instanceof Error?error.message:"Invalid candidate row",400);}
   const serial=cells[0]!;
-  if(seen.has(serial))throw new AppError("Duplicate serial number in import batch: "+serial,400);
-  seen.add(serial);
   return {_id:dataset+":"+serial,serial,cells,version:1,updatedAt:new Date(),updatedBy:profile.id};
  });
- const col=await collection();
- // Re-import is deliberately insert-only: never overwrite an edited candidate.
- const result=await col.bulkWrite(docs.map(doc=>({updateOne:{filter:{_id:doc._id},update:{$setOnInsert:doc},upsert:true}})),{ordered:true});
- await logActivity({actorId:profile.id,action:"mock_mongo_import",entityType:"mock_interviews",entityId:dataset,details:{inserted:result.upsertedCount,existing:result.matchedCount}});
- return {inserted:result.upsertedCount,existing:result.matchedCount};
+ // Insert-only by default. The admin can explicitly choose to refresh existing
+ // candidates from the sheet; assignments and versions are preserved.
+ const result=await col.bulkWrite(docs.map(doc=>existingIds.has(doc._id)&&updateExisting?{
+  updateOne:{filter:{_id:doc._id},update:{$set:{serial:doc.serial,cells:doc.cells,updatedAt:doc.updatedAt,updatedBy:doc.updatedBy},$inc:{version:1}}}
+ }:{
+  updateOne:{filter:{_id:doc._id},update:{$setOnInsert:doc},upsert:true}
+ }),{ordered:true});
+ const inserted=result.upsertedCount;
+ const updated=updateExisting?result.matchedCount:0;
+ const existing=Math.max(0,data.rows.length-inserted-updated);
+ await logActivity({actorId:profile.id,action:"mock_mongo_import",entityType:"mock_interviews",entityId:dataset,details:{inserted,existing,updated,updateExisting}});
+ return {inserted,existing,updated};
 }));
 let studentContactCache:{value:StudentContactIndex;expiresAt:number}|undefined;
 async function loadStudentContactIndex(){
