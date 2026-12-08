@@ -1,9 +1,9 @@
 import { detectMockColumns, isMissingMockValue, parseMockSheet, SHEET9_HEADERS, type MockField } from "./mock-sheet";
 import { headerKey } from "./sheet-quality";
 
-const columns:MockField[]=["name","phone","email","course","month","callingDate","message","callingStatus","callingRemark","date","timeSlot","status","cancellationReason","feedback","cvReceived","score"];
-// Rating is an app-added column; older Sheet9 exports without it still import.
-const requiredColumns=columns.filter(field=>field!=="score");
+const columns:MockField[]=["name","phone","email","course","month","callingDate","message","callingStatus","callingRemark","date","timeSlot","status","cancellationReason","feedback","cvReceived","score","emailSent"];
+// App-added columns are optional for backwards-compatible imports.
+const requiredColumns=columns.filter(field=>field!=="score"&&field!=="emailSent");
 const serialKeys=new Set(["sno","serialno","srno","slno","serialnumber","srnumber"]);
 export type ImportPreview={rows:string[][];duplicates:number;format:string};
 const clean=(v:string)=>v.replace(/&(?:nbsp|#160|#x20|#32);/gi," ").trim();
@@ -36,13 +36,13 @@ function mapping(row:string[]){
   const indices=[serial[0]!,...columns.map(field=>recognized[field]??-1)];
   const used=indices.filter(index=>index>=0);
   if(new Set(used).size!==used.length)return null;
-  // Drop the optional Rating column when the source has no such header.
+  // Drop trailing optional columns absent from older exports.
   while(indices.length>1&&indices[indices.length-1]===-1)indices.pop();
   return indices;
 }
 export function validateMockImportRow(cells:string[],rowNumber:number){
   const label="Row "+rowNumber+": ";
-  if(cells.length!==16&&cells.length!==17)throw new Error(label+"expected 16 or 17 fields.");
+  if(cells.length<16||cells.length>SHEET9_HEADERS.length)throw new Error(label+"expected 16 to 18 fields.");
   if(!/^[1-9][0-9]{0,8}$/.test(cells[0]??""))throw new Error(label+"S.No must be a unique positive whole number (1–999999999).");
   if(cells.slice(1,4).every(isMissingMockValue))throw new Error(label+"enter at least one name, phone or email.");
   const long=cells.findIndex(v=>v.length>2000);
