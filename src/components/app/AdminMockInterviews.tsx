@@ -11,6 +11,7 @@ import { MOCK_OUTCOMES, canEditMockField, type MockAssignment } from "@/lib/mock
 import { SHEET9_HEADERS, MOCK_TRACKING_OPTIONS, MOCK_CALLING_STATUS_OPTIONS, isMockTrackingField } from "@/lib/mock-sheet";
 import { displayMockValue, type MockRecord, type MockField } from "@/lib/mock-sheet";
 import { prepareMockImport, decodeMockImport, mockImportBatches } from "@/lib/mock-import";
+import { normalizeMockImportCells, type ImportOutcome } from "@/lib/mock-import-identity";
 import { normalizeSheetText } from "@/lib/sheet-quality";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -104,7 +105,7 @@ export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"can
   const [importText,setImportText]=useState("");
   const [importError,setImportError]=useState("");
   const [importName,setImportName]=useState("");
-  const [importProgress,setImportProgress]=useState<{processed:number;total:number;inserted:number;existing:number}|null>(null);
+  const [importProgress,setImportProgress]=useState<{processed:number;total:number;inserted:number;existing:number;updated:number;conflicts:number;outcomes:ImportOutcome[]}|null>(null);
   const preview=useMemo(()=>{
     if(!importText.trim())return {data:null,error:""};
     try{return {data:prepareMockImport(importText),error:""};}
@@ -113,15 +114,16 @@ export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"can
   const ingest=useMutation({mutationFn:async()=>{
     if(!preview.data)throw new Error(preview.error||"Select a valid spreadsheet first");
     const rows=preview.data.rows;
-    let inserted=0,existing=0,processed=0;
-    setImportProgress({processed,total:rows.length,inserted,existing});
+    let inserted=0,existing=0,updated=0,conflicts=0,processed=0;
+    const outcomes:ImportOutcome[]=[];
+    setImportProgress({processed,total:rows.length,inserted,existing,updated,conflicts,outcomes:[...outcomes]});
     for(const batch of mockImportBatches(rows)){
       const result=await importMongoMockRows({data:{rows:batch}});
-      inserted+=result.inserted;existing+=result.existing;processed+=batch.length;
-      setImportProgress({processed,total:rows.length,inserted,existing});
+      inserted+=result.inserted;existing+=result.existing;updated+=result.updated;conflicts+=result.conflicts;outcomes.push(...result.outcomes);processed+=batch.length;
+      setImportProgress({processed,total:rows.length,inserted,existing,updated,conflicts,outcomes:[...outcomes]});
     }
-    return {inserted,existing};
-  },onSettled:async()=>{await qc.invalidateQueries({queryKey:["admin-mock-interviews"]});},onSuccess:()=>{setImportText("");setImportName("");}});
+    return {inserted,existing,updated,conflicts,outcomes};
+  },onSettled:async()=>{await qc.invalidateQueries({queryKey:["admin-mock-interviews"]});},onSuccess:(result)=>{if(!result.conflicts){setImportText("");setImportName("");}setSearch("");setFilters({interviewState:"",callingStatus:"",whatsappStatus:"",course:"",month:"",interviewer:"",callingDate:"",date:"",timeSlot:"",attempt:""});setAssignedOnly(false);setOwnerFilter("");setMissingOnly(false);setDateRanges(EMPTY_DATE_RANGES);setPage(0);}});
   const clearImport=()=>{setImportText("");setImportName("");setImportError("");setImportProgress(null);ingest.reset();};
   const q=useQuery({queryKey:["admin-mock-interviews","mongodb",profile.id,mode==="shared"?"shared":"full"],queryFn:()=>mode==="shared"?listSharedMockCandidates():listMongoMockRows(),refetchInterval:15000,staleTime:0,refetchOnMount:"always"});
   const [search,setSearch]=useState("");
@@ -190,18 +192,19 @@ export function AdminMockInterviews({mode="interviews"}:{mode?:"interviews"|"can
         </div>
       </div>
       {isAdmin&&showImport&&<div className="space-y-3 rounded-xl border bg-muted/30 p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-medium">Import from Sheet9</h3><p className="mt-1 text-xs text-muted-foreground">Upload CSV or TSV, or paste spreadsheet cells including the Sheet9 headings (Rating and Email sent are optional). Columns are matched by header; existing serial numbers and saved edits are preserved.</p></div><Button type="button" size="sm" variant="outline" onClick={()=>{const blob=new Blob(["\uFEFF"+SHEET9_HEADERS.join(",")+"\r\n"],{type:"text/csv;charset=utf-8"});const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="Sheet9-import-template.csv";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Download CSV template</Button></div>
+        <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-medium">Import from Sheet9</h3><p className="mt-1 text-xs text-muted-foreground">Upload CSV or TSV, or paste spreadsheet cells including the Sheet9 headings (Rating and Email sent are optional). Columns are matched by header. Candidates are matched by email/phone; new contacts receive a new serial if needed. Saved non-empty fields and assignments are preserved.</p></div><Button type="button" size="sm" variant="outline" onClick={()=>{const blob=new Blob(["\uFEFF"+SHEET9_HEADERS.join(",")+"\r\n"],{type:"text/csv;charset=utf-8"});const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="Sheet9-import-template.csv";document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Download CSV template</Button></div>
         <label className="block cursor-pointer rounded-lg border border-dashed bg-background p-4 text-sm"><span className="block font-medium">Choose CSV / TSV file</span><span className="mb-2 block text-xs text-muted-foreground">CSV UTF-8 or TSV · Up to 4 MB · Maximum 5,000 unique records</span><input className="block w-full text-sm file:mr-3 file:rounded-md file:border file:bg-background file:px-3 file:py-2 file:text-sm" type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" disabled={ingest.isPending} onChange={async e=>{const file=e.target.files?.[0];e.target.value="";if(!file)return;clearImport();if(file.size>4000000){setImportError("File exceeds 4 MB. Split it into smaller files.");return;}try{const data=decodeMockImport(new Uint8Array(await file.arrayBuffer()));setImportName(file.name);setImportText(data);}catch(error){setImportError(error instanceof Error?error.message:"Unable to read file");}}}/></label>
         {importName&&<p className="text-xs font-medium">Selected file: {importName}</p>}
         <textarea className="block w-full rounded-lg border bg-background p-3 text-sm" rows={3} aria-label="Paste spreadsheet data" value={importText} disabled={ingest.isPending} onChange={e=>{setImportText(e.target.value);setImportName("");setImportError("");setImportProgress(null);ingest.reset();}} placeholder="Paste CSV or tab-separated spreadsheet data…"/>
         {preview.error&&<p role="alert" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{preview.error} Nothing has been imported.</p>}
-        {preview.data&&<div className="rounded-lg border bg-background p-3"><p className="text-sm font-semibold">Ready to import · {preview.data.rows.length} unique records</p><p className="text-xs text-muted-foreground">{preview.data.format} · {preview.data.rows[0]?.length ?? SHEET9_HEADERS.length} matched columns · {preview.data.duplicates} identical duplicate rows ignored. Existing S.No records will be skipped, not overwritten.</p><div className="mt-2 max-w-full overflow-auto"><table className="w-full text-left text-xs"><thead><tr>{["S.No","Name","Course","Month"].map(h=><th key={h} className="border-b p-2">{h}</th>)}</tr></thead><tbody>{preview.data.rows.slice(0,3).map(r=><tr key={r[0]}>{[r[0],r[1],r[4],r[5]].map((value,i)=><td key={i} className="p-2">{value||"NA"}</td>)}</tr>)}</tbody></table></div></div>}
-        {importProgress&&<div className="space-y-1" role="status"><progress className="h-2 w-full" value={importProgress.processed} max={importProgress.total}/><p className="text-xs text-muted-foreground">{importProgress.processed} of {importProgress.total} confirmed · {importProgress.inserted} inserted · {importProgress.existing} already existed</p></div>}
+        {preview.data&&<div className="rounded-lg border bg-background p-3"><p className="text-sm font-semibold">Ready to import · {preview.data.rows.length} unique records</p><p className="text-xs text-muted-foreground">{preview.data.format} · template mapped to candidate fields · {preview.data.duplicates} identical duplicate rows ignored. Contact identity will be checked against MongoDB on import. Existing non-empty fields will not be overwritten.</p><div className="mt-2 max-w-full overflow-auto"><table className="w-full text-left text-xs"><thead><tr>{["S.No","Name","Course","Month"].map(h=><th key={h} className="border-b p-2">{h}</th>)}</tr></thead><tbody>{preview.data.rows.slice(0,10).map(r=><tr key={r[0]}>{[r[0],r[1],r[4],r[5]].map((value,i)=><td key={i} className="p-2">{value||"NA"}</td>)}</tr>)}</tbody></table></div><details className="mt-2 text-xs"><summary className="cursor-pointer font-medium">Data format checks ({preview.data.rows.filter(row=>normalizeMockImportCells(row).warnings.length).length} rows need review)</summary><ul className="mt-2 max-h-48 overflow-auto space-y-1">{preview.data.rows.map(row=>({serial:row[0],warnings:normalizeMockImportCells(row).warnings})).filter(row=>row.warnings.length).map(row=><li key={row.serial}>S.No {row.serial}: {row.warnings.join("; ")}</li>)}</ul></details></div>}
+        {importProgress&&<div className="space-y-1" role="status"><progress className="h-2 w-full" value={importProgress.processed} max={importProgress.total}/><p className="text-xs text-muted-foreground">{importProgress.processed} of {importProgress.total} confirmed · {importProgress.inserted} inserted · {importProgress.updated} filled · {importProgress.existing} preserved · {importProgress.conflicts} conflicts</p></div>}
         <div className="flex flex-wrap gap-2"><Button type="button" disabled={!preview.data||ingest.isPending||Boolean(importError)} onClick={()=>{setImportError("");ingest.mutate();}}>{ingest.isPending?"Importing records…":ingest.error?"Retry import safely":"Import into MongoDB"}</Button><Button type="button" variant="outline" disabled={ingest.isPending} onClick={clearImport}>Clear</Button></div>
       </div>}
       {importError&&<p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{importError}</p>}
-      {ingest.error&&<p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{ingest.error.message} Confirmed batches are retained. Retry the same file safely; existing records will not be overwritten.</p>}
-      {ingest.data&&<p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">Import complete: {ingest.data.inserted} new records inserted; {ingest.data.existing} existing records preserved.</p>}
+      {ingest.error&&<p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{ingest.error.message} Confirmed batches are retained. Retry the same file safely; saved non-empty fields will not be overwritten.</p>}
+      {ingest.data&&<p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">Import complete: {ingest.data.inserted} new records inserted; {ingest.data.updated} existing records filled; {ingest.data.existing} preserved; {ingest.data.conflicts} conflicts.</p>}
+      {importProgress&&importProgress.outcomes.length>0&&<details open className="rounded-lg border p-3 text-xs"><summary className="cursor-pointer font-medium">Import results by source serial</summary><div className="mt-2 max-h-72 overflow-auto"><table className="w-full text-left"><thead><tr>{["Source S.No","Stored S.No","Result","Explanation"].map(h=><th key={h} className="border-b p-2">{h}</th>)}</tr></thead><tbody>{importProgress.outcomes.map((r,i)=><tr key={i}><td className="border-b p-2">{r.sourceSerial}</td><td className="border-b p-2">{r.recordSerial??"—"}</td><td className="border-b p-2">{r.status}</td><td className="border-b p-2">{r.reason}{r.warnings.length>0&&<span className="block text-amber-700">{r.warnings.join("; ")}</span>}</td></tr>)}</tbody></table></div></details>}
     </CardHeader>
     <CardContent className="min-w-0 space-y-5 p-4 sm:p-6">
       {q.isLoading&&<p role="status" className="rounded-lg border p-5 text-sm text-muted-foreground">Loading MongoDB records…</p>}

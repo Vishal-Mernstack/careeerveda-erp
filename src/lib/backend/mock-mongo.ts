@@ -11,27 +11,62 @@ import { mergeMockAssignments, mockCandidateAccess, mockWorkflowError, maskMockC
 import { readMongoStudentContacts } from "./students-mongo";
 import { buildStudentContactIndex, findStudentEmail, type StudentContactIndex } from "@/lib/student-contact-lookup";
 import { validateMockImportRow } from "@/lib/mock-import";
+import { planMockCandidateImport, type ImportOutcome } from "@/lib/mock-import-identity";
 type Context={user?:SessionUser;userId?:string};
-type Doc={_id:string;serial:string;cells:string[];version:number;updatedAt:Date;updatedBy:string;assignments?:MockAssignment[]};
+type Doc={_id:string;serial:string;sourceSerial?:string;cells:string[];version:number;updatedAt:Date;updatedBy:string;assignments?:MockAssignment[]};
 const collection=()=>getCollection<Doc>("crm_mock_interviews");
 const headers=[...SHEET9_HEADERS];
 const dataset="Sheet9";
 export const importMongoMockRows=createServerFn({method:"POST"}).middleware([requireAuth,requireSameOrigin]).validator(z.object({rows:z.array(z.array(z.string().max(2000)).min(16).max(18)).min(1).max(100)})).handler(withSecurity(async ({context,data}:{context:Context;data:{rows:string[][]}})=>{
  const profile=await requireSessionProfile(context);assertAdmin(profile);
  const seen=new Set<string>();
- const docs=data.rows.map((input,index)=>{
+ for(const [index,input] of data.rows.entries()){
   const cells=padMockCells(input.map(v=>v.trim()));
   try{validateMockImportRow(cells,index+1);}catch(error){throw new AppError(error instanceof Error?error.message:"Invalid candidate row",400);}
   const serial=cells[0]!;
   if(seen.has(serial))throw new AppError("Duplicate serial number in import batch: "+serial,400);
   seen.add(serial);
-  return {_id:dataset+":"+serial,serial,cells,version:1,updatedAt:new Date(),updatedBy:profile.id};
- });
- const col=await collection();
- // Re-import is deliberately insert-only: never overwrite an edited candidate.
- const result=await col.bulkWrite(docs.map(doc=>({updateOne:{filter:{_id:doc._id},update:{$setOnInsert:doc},upsert:true}})),{ordered:true});
- await logActivity({actorId:profile.id,action:"mock_mongo_import",entityType:"mock_interviews",entityId:dataset,details:{inserted:result.upsertedCount,existing:result.matchedCount}});
- return {inserted:result.upsertedCount,existing:result.matchedCount};
+ }
+ // Serialize imports across server instances, but not employee edits. Existing
+ // records are updated using their version so concurrent edits cannot be lost.
+ const locks=await getCollection<{_id:string;owner:string;expiresAt:Date}>("crm_mock_import_locks");
+ const {randomUUID}=await import("node:crypto");
+ const owner=randomUUID(),now=new Date();
+ try{
+  await locks.updateOne({_id:dataset,expiresAt:{$lte:now}},{$set:{owner,expiresAt:new Date(now.getTime()+120000)}},{upsert:true});
+ }catch(error){
+  if(typeof error==="object"&&error!==null&&"code" in error&&error.code===11000)throw new AppError("Another candidate import is running. Retry shortly.",409);
+  throw error;
+ }
+ try{
+  const col=await collection();
+  const docs=await col.find({}).limit(5001).toArray();
+  if(docs.length>5000)throw new AppError("Dataset exceeds import limit; administrator review required",400);
+  const outcomes:ImportOutcome[]=[];
+  for(const input of data.rows){
+   const plan=planMockCandidateImport(input,docs);
+   const result=plan.outcome;
+   if(result.status==="inserted"&&plan.cells&&result.recordSerial){
+    if(docs.length>=5000){outcomes.push({...result,status:"conflict",reason:"Candidate limit reached; server pagination is required."});continue;}
+    const doc:Doc={_id:dataset+":"+result.recordSerial,serial:result.recordSerial,sourceSerial:result.sourceSerial,cells:plan.cells,version:1,updatedAt:new Date(),updatedBy:profile.id};
+    // Do not overwrite a document even if a legacy importer races this import.
+    const write=await col.updateOne({_id:doc._id},{$setOnInsert:doc},{upsert:true});
+    if(write.upsertedCount!==1){outcomes.push({...result,status:"conflict",reason:"Record was inserted concurrently. Retry the import."});continue;}
+    docs.push(doc);
+   }else if(result.status==="updated"&&plan.cells&&plan.existingId){
+    const doc=docs.find(d=>d._id===plan.existingId)!;
+    const write=await col.updateOne({_id:doc._id,version:doc.version},{$set:{cells:plan.cells,updatedAt:new Date(),updatedBy:profile.id},$inc:{version:1}});
+    if(write.matchedCount!==1){outcomes.push({...result,status:"conflict",reason:"Candidate changed during import. Retry after reviewing."});continue;}
+    doc.cells=plan.cells;doc.version++;
+   }
+   outcomes.push(result);
+  }
+  const counts={inserted:outcomes.filter(r=>r.status==="inserted").length,updated:outcomes.filter(r=>r.status==="updated").length,existing:outcomes.filter(r=>r.status==="existing").length,conflicts:outcomes.filter(r=>r.status==="conflict").length};
+  await logActivity({actorId:profile.id,action:"mock_mongo_import",entityType:"mock_interviews",entityId:dataset,details:counts});
+  return {...counts,outcomes};
+ }finally{
+  await locks.deleteOne({_id:dataset,owner});
+ }
 }));
 let studentContactCache:{value:StudentContactIndex;expiresAt:number}|undefined;
 async function loadStudentContactIndex(){
