@@ -31,6 +31,12 @@ function LoginPage() {
       const result = await loginFn({
         data: { email, password, ...(mfaRequired && otp ? { otp } : {}) },
       });
+      // A proxy/WAF rejection or other non-enveloped response can resolve to
+      // undefined instead of throwing. Fail with a readable message rather than
+      // letting the `in` check below raise "cannot use 'in' in undefined".
+      if (!result || typeof result !== "object") {
+        throw new Error("Sign-in could not be completed. Please refresh and try again.");
+      }
       // A correct password on an MFA-protected account returns a challenge
       // instead of a session. Only then is the authenticator field shown.
       if ("mfaRequired" in result && result.mfaRequired) {
