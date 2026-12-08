@@ -341,6 +341,24 @@ describe("mock candidate imports and sharing handlers", () => {
     expect(db.lockDelete).toHaveBeenCalled();
   });
 
+  it("allocates a valid record serial for a new contact with no source serial", async () => {
+    const incoming = cells();
+    incoming[0] = "NA";
+    incoming[1] = "Different candidate";
+    incoming[2] = "9000000001";
+    incoming[3] = "new@example.test";
+    db.updateOne.mockResolvedValue({ upsertedCount: 1, matchedCount: 0 });
+    await expect(call(importMongoMockRows, admin, { rows: [incoming] })).resolves.toMatchObject({
+      inserted: 1,
+      outcomes: [{ sourceSerial: "NA", recordSerial: "9", status: "inserted" }],
+    });
+    expect(db.updateOne).toHaveBeenCalledWith(
+      { _id: "Sheet9:9" },
+      { $setOnInsert: expect.objectContaining({ serial: "9", sourceSerial: "NA" }) },
+      { upsert: true },
+    );
+  });
+
   it("matches the same contact even with another serial and fills only blank values with version protection", async () => {
     const incoming = cells();
     incoming[0] = "99";

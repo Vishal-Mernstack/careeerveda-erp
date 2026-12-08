@@ -31,6 +31,8 @@ export function importIdentity(cells: string[]) {
 export function normalizeMockImportCells(input: string[]) {
   const cells = padMockCells(input.map((value) => (isMissingMockValue(value) ? "" : value.trim())));
   const warnings: string[] = [];
+  if (!cells[0])
+    warnings.push("Missing source serial; allocate a new serial if the contact is new.");
   const identity = importIdentity(cells);
   if (!identity.name) warnings.push("Missing name");
   if (!identity.email) warnings.push(cells[3] ? "Invalid email" : "Missing email");
@@ -93,6 +95,19 @@ export function normalizeMockImportCells(input: string[]) {
       if (!match[4] && hour >= 1 && hour <= 12) warnings.push("Time slot: confirm AM/PM");
     } else warnings.push("Invalid time slot");
   }
+  if (cells[12]) {
+    const outcome = normalizeSheetText(cells[12]!);
+    const canonical = new Map([
+      ["done", "Done"],
+      ["pending", "Pending"],
+      ["cancelled", "Cancelled"],
+      ["canceled", "Cancelled"],
+    ]).get(outcome);
+    if (canonical) cells[12] = canonical;
+    else warnings.push("Unknown interview status");
+    if ((canonical === "Pending" || canonical === "Cancelled") && !cells[13])
+      warnings.push("Pending/cancellation reason missing");
+  }
   for (const [index, label] of [
     [15, "CV received"],
     [17, "Email sent"],
@@ -112,7 +127,7 @@ export function normalizeMockImportCells(input: string[]) {
 /** Serial is source metadata; never overwrite an existing record by serial alone. */
 export function planMockCandidateImport(input: string[], existing: ImportCandidate[]) {
   const { cells, warnings } = normalizeMockImportCells(input);
-  const sourceSerial = cells[0]!;
+  const sourceSerial = cells[0] || "NA";
   const identity = importIdentity(cells);
   const outcome = (
     status: ImportOutcome["status"],
@@ -182,6 +197,7 @@ export function planMockCandidateImport(input: string[], existing: ImportCandida
       [8, "Unknown calling status"],
       [10, "Booked date needs review"],
       [11, "Invalid time slot"],
+      [12, "Unknown interview status"],
       [15, "Unknown CV received"],
       [17, "Unknown Email sent"],
     ]);
@@ -234,7 +250,7 @@ export function planMockCandidateImport(input: string[], existing: ImportCandida
   }
   const occupied = new Set(existing.map((doc) => doc.serial));
   let serial = sourceSerial;
-  if (occupied.has(serial)) {
+  if (serial === "NA" || occupied.has(serial)) {
     serial = String(
       Math.max(0, ...existing.map((doc) => Number(doc.serial)).filter(Number.isSafeInteger)) + 1,
     );
@@ -249,7 +265,9 @@ export function planMockCandidateImport(input: string[], existing: ImportCandida
       "inserted",
       serial === sourceSerial
         ? "New candidate"
-        : "Source serial already used; new record serial allocated.",
+        : sourceSerial === "NA"
+          ? "Missing source serial; new record serial allocated."
+          : "Source serial already used; new record serial allocated.",
       serial,
     ),
     cells,

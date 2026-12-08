@@ -43,7 +43,7 @@ function mapping(row:string[]){
 export function validateMockImportRow(cells:string[],rowNumber:number){
   const label="Row "+rowNumber+": ";
   if(cells.length<16||cells.length>SHEET9_HEADERS.length)throw new Error(label+"expected 16 to 18 fields.");
-  if(!/^[1-9][0-9]{0,8}$/.test(cells[0]??""))throw new Error(label+"S.No must be a unique positive whole number (1–999999999).");
+  if(!isMissingMockValue(cells[0]??"")&&!/^[1-9][0-9]{0,8}$/.test(cells[0]??""))throw new Error(label+"S.No must be a positive whole number (1–999999999) or blank/NA for automatic allocation.");
   if(cells.slice(1,4).every(isMissingMockValue))throw new Error(label+"enter at least one name, phone or email.");
   const long=cells.findIndex(v=>v.length>2000);
   if(long>=0)throw new Error(label+SHEET9_HEADERS[long]+" exceeds 2,000 characters.");
@@ -83,9 +83,11 @@ export function prepareMockImport(input:string):ImportPreview{
     if(row.some((v,j)=>!allowed.has(j)&&v.trim()))throw new Error("Row "+(i+1)+": unexpected populated column outside the Sheet9 fields.");
     const cells=indices.map(j=>clean(row[j]??""));
     validateMockImportRow(cells,i+1);
-    const serial=cells[0]!,fingerprint=JSON.stringify(cells);
-    if(seen.has(serial)){if(seen.get(serial)!==fingerprint)throw new Error("Row "+(i+1)+": conflicting duplicate S.No "+serial+". Resolve it before importing.");duplicates++;continue;}
-    seen.set(serial,fingerprint);rows.push(cells);
+    const serial=cells[0]!;
+    if(isMissingMockValue(serial))cells[0]="";
+    const fingerprint=JSON.stringify(cells),key=cells[0]?"serial:"+cells[0]:"missing:"+fingerprint;
+    if(seen.has(key)){if(seen.get(key)!==fingerprint)throw new Error("Row "+(i+1)+": conflicting duplicate S.No "+serial+". Resolve it before importing.");duplicates++;continue;}
+    seen.set(key,fingerprint);rows.push(cells);
     if(rows.length>5000)throw new Error("Import at most 5,000 unique records per file.");
   }
   if(!rows.length)throw new Error("The file contains headers but no candidate records.");

@@ -132,3 +132,40 @@ it("accepts partial CSV templates and pads missing optional fields", () => {
   expect(parsed.rows[0]?.[8]).toBe("booked");
   expect(parsed.rows[0]?.[15]).toBe("");
 });
+
+it("normalizes lowercase interview outcomes without altering fractional rating or multiline feedback", () => {
+  const input = [...row];
+  input[12] = "done";
+  input[14] = "Well structured\nNeeds practice";
+  input[16] = "8/10";
+  input[17] = "Sent";
+  const { cells } = normalizeMockImportCells(input);
+  expect(cells.slice(12, 18)).toEqual([
+    "Done",
+    "",
+    "Well structured\nNeeds practice",
+    "Not yet",
+    "8/10",
+    "Yes",
+  ]);
+});
+
+it("allocates a new serial if source serial is NA and matches existing contacts first", () => {
+  const input = [...row];
+  input[0] = "NA";
+  const inserted = planMockCandidateImport(input, [
+    stored("11", ["11", "Other", "9000000001", "other@example.test"]),
+  ]);
+  expect(inserted.outcome).toMatchObject({
+    sourceSerial: "NA",
+    recordSerial: "12",
+    status: "inserted",
+  });
+  expect(inserted.cells?.[0]).toBe("12");
+  const existing = normalizeMockImportCells(row).cells;
+  expect(planMockCandidateImport(input, [stored("11", existing)]).outcome).toMatchObject({
+    sourceSerial: "NA",
+    recordSerial: "11",
+    status: "existing",
+  });
+});
